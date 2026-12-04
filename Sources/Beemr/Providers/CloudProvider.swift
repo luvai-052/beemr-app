@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A file or folder at the destination.
@@ -47,6 +48,20 @@ protocol CloudProvider: Sendable {
         onResumeToken: @escaping @Sendable (String) -> Void,
         onProgress: @escaping @Sendable (Int64) -> Void
     ) async throws -> UploadResult
+
+    /// The checksum this service reports for files, computed from a local
+    /// file, so duplicates can be confirmed. Drive uses MD5.
+    func contentHash(of url: URL) throws -> String
+}
+
+extension CloudProvider {
+    func contentHash(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var md5 = Insecure.MD5()
+        while let data = try handle.read(upToCount: 8 * 1024 * 1024), !data.isEmpty { md5.update(data: data) }
+        return md5.finalize().hex
+    }
 }
 
 struct UploadResult: Sendable {
@@ -65,7 +80,7 @@ enum ProviderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .http(let code, let msg): "The server said \(code): \(msg)"
-        case .quotaExceeded: "Your Google Drive storage is full."
+        case .quotaExceeded: "The destination storage is full."
         case .dailyLimitReached: "Google's 750 GB daily upload limit was reached. Uploads can resume in about 24 hours."
         case .notFound: "The destination folder no longer exists."
         case .sourceChanged: "The file changed on disk while uploading."

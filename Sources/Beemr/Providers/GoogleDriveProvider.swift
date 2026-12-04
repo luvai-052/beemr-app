@@ -392,7 +392,7 @@ final class GoogleDriveProvider: CloudProvider, @unchecked Sendable {
 
 /// Per-request delegate: reports upload progress (throttled) and stops
 /// URLSession from treating Google's "308 Resume Incomplete" as a redirect.
-private final class TaskDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class TaskDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let progress: (@Sendable (Int64) -> Void)?
     private var lastReport = Date.distantPast
 

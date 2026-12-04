@@ -9,9 +9,12 @@ final class LoopbackServer: @unchecked Sendable {
     private var finished = false
     private var callback: ((Result<[String: String], Error>) -> Void)?
 
-    init() throws {
+    /// `port` nil picks any free port (Google). Dropbox needs a fixed one,
+    /// because its redirect URI must match exactly.
+    init(port: UInt16? = nil) throws {
         let params = NWParameters.tcp
-        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        params.allowLocalEndpointReuse = true
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
         listener = try NWListener(using: params)
     }
 

@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Beemr › Settings (⌘,). One short tab, nothing else.
+/// Beemr › Settings (⌘,). Cards, and Dropbox for the odd client folder.
 struct SettingsView: View {
     var body: some View {
         TabView {
             CardSettingsView()
                 .tabItem { Label("Cards", systemImage: "sdcard") }
+            DropboxSettingsView()
+                .tabItem { Label("Dropbox", systemImage: "shippingbox") }
         }
         .frame(width: 520)
         .tint(Theme.accent)

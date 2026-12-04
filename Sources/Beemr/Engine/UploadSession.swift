@@ -9,7 +9,11 @@ struct Destination: Equatable, Sendable, Codable {
     var folder: RemoteItem?
     /// Breadcrumb names for display, e.g. ["My Drive", "Clients", "Acme"].
     var path: [String]
+    /// nil for Google Drive, `Destination.dropbox` for a Dropbox folder.
+    var service: String? = nil
 
+    static let dropbox = "dropbox"
+    var isDropbox: Bool { service == Self.dropbox }
     var folderID: String { folder?.id ?? root.id }
     var driveID: String? { root.isShared ? root.id : nil }
     var displayPath: String { path.joined(separator: " › ") }
@@ -94,7 +98,7 @@ final class UploadSession {
     /// Put the upload inside a new folder named after the source folder.
     var wrapInFolder = true
 
-    private let provider: CloudProvider
+    private var provider: CloudProvider
     private let throttle: ThrottleCounter
     private var tree: RemoteTree?
     private var runner: Task<Void, Never>?
@@ -106,6 +110,15 @@ final class UploadSession {
     private var windowBytes: Int64 = 0
     private var windowStart = Date()
     private var lastStart = Date.distantPast
+
+    /// Picks the service before a check (Drive or Dropbox).
+    func use(_ provider: CloudProvider) {
+        self.provider = provider
+    }
+
+    var serviceName: String { provider.serviceName }
+    /// Short name for labels: "Drive" or "Dropbox".
+    var place: String { provider is DropboxProvider ? "Dropbox" : "Drive" }
 
     init(provider: CloudProvider, throttle: ThrottleCounter) {
         self.provider = provider
@@ -200,7 +213,7 @@ final class UploadSession {
                 var topID: String? = destination.folderID
                 var topName: String?
                 if wrapInFolder {
-                    phase = .scanning("Looking in \(destination.path.last ?? "Drive")", nil)
+                    phase = .scanning("Looking in \(destination.path.last ?? provider.serviceName)", nil)
                     let name = source.lastPathComponent
                     let siblings = try await provider.children(of: destination.folderID, driveID: destination.driveID)
                     topID = siblings.first(where: { $0.isFolder && $0.name == name })?.id
@@ -215,7 +228,7 @@ final class UploadSession {
                 try await tree.discover(dirs: dirs) { done, total in
                     Task { @MainActor in
                         guard case .scanning = self.phase else { return }
-                        self.phase = .scanning("Checking Drive for files you already uploaded", Double(done) / Double(max(total, 1)))
+                        self.phase = .scanning("Checking \(self.provider.serviceName) for files you already uploaded", Double(done) / Double(max(total, 1)))
                     }
                 }
                 try await matchDuplicates(tree: tree)
@@ -244,11 +257,12 @@ final class UploadSession {
         var done = 0
         let total = toHash.count
         let urls = toHash.map(\.0.file.url)
+        let provider = self.provider
         try await withThrowingTaskGroup(of: (Int, String?).self) { group in
             var next = 0
             while next < min(4, urls.count) {
                 let i = next, url = urls[i]
-                group.addTask { (i, try? Self.md5(of: url)) }
+                group.addTask { (i, try? provider.contentHash(of: url)) }
                 next += 1
             }
             while let result = try await group.next() {
@@ -258,7 +272,7 @@ final class UploadSession {
                 phase = .scanning("Confirming \(total) possible duplicates", Double(done) / Double(max(total, 1)))
                 if next < urls.count {
                     let i = next, url = urls[i]
-                    group.addTask { (i, try? Self.md5(of: url)) }
+                    group.addTask { (i, try? provider.contentHash(of: url)) }
                     next += 1
                 }
             }

@@ -5,3 +5,5 @@ build/
 .swiftpm/
 # Your Google OAuth client. Never commit it to a public repo.
 Config/google-client.json
+# Your Dropbox app key file. Kept out of the repo like the Google one.
+Config/dropbox-client.json

@@ -37,7 +37,7 @@ struct BeemrApp: App {
         }
 
         Settings {
-            SettingsView()
+            SettingsView().environment(model)
         }
 
         MenuBarExtra(isInserted: Binding(get: { model.hasActiveJob }, set: { _ in })) {
@@ -102,6 +102,9 @@ final class AppModel {
     let throttle = ThrottleCounter()
     let stats = StatsStore()
     private(set) var provider: GoogleDriveProvider?
+    /// Only for uploads to a client's shared Dropbox folder. Off to the side.
+    let dropboxAuth = DropboxAuthModel()
+    private(set) var dropbox: DropboxProvider?
 
     /// The upload being set up on the New upload screen.
     private(set) var draft: UploadSession?
@@ -126,6 +129,7 @@ final class AppModel {
         didSet { saveDestination() }
     }
     var showingPicker = false
+    var showingDropbox = false
 
     private static let destinationKey = "lastDestination"
     private static let downloadDestinationKey = "lastDownloadDestination"
@@ -151,6 +155,7 @@ final class AppModel {
             }
         }
         watchCards()
+        if let t = dropboxAuth.tokens { dropbox = DropboxProvider(tokens: t, throttle: throttle) }
     }
 
     private func makeSession() -> UploadSession? {
@@ -269,6 +274,15 @@ final class AppModel {
 
     func check() {
         guard let source, let destination, let draft else { return }
+        if destination.isDropbox {
+            guard let dropbox, dropboxAuth.account != nil else {
+                showingDropbox = true
+                return
+            }
+            draft.use(dropbox)
+        } else if let provider {
+            draft.use(provider)
+        }
         draft.prepare(source: source, destination: destination)
     }
 

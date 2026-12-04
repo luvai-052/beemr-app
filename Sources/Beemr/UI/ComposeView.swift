@@ -132,11 +132,13 @@ struct ComposeView: View {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text("To").font(.system(size: 13)).foregroundStyle(.secondary)
                 if let dest = model.destination {
-                    PlacePanel(symbol: dest.root.isShared ? "person.2" : "folder",
+                    PlacePanel(symbol: dest.isDropbox ? "shippingbox" : dest.root.isShared ? "person.2" : "folder",
                                title: dest.path.last ?? "My Drive",
                                path: dest.displayPath,
                                footnote: landsIn(dest),
-                               changeTitle: "Change") { model.showingPicker = true }
+                               changeTitle: "Change") {
+                        if dest.isDropbox { model.showingDropbox = true } else { model.showingPicker = true }
+                    }
                 } else {
                     Button { model.showingPicker = true } label: {
                         VStack(spacing: Theme.Space.s) {
@@ -155,12 +157,22 @@ struct ComposeView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                // Kept small on purpose: Dropbox is only for the odd client folder.
+                Button(model.destination?.isDropbox == true ? "Use Google Drive instead" : "Sending to a client's Dropbox link?") {
+                    if model.destination?.isDropbox == true { model.destination = nil; model.showingPicker = true }
+                    else { model.showingDropbox = true }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12))
             }
         }
     }
 
     /// "Lands in Photos / Day 1", or the account it goes to.
     private func landsIn(_ dest: Destination) -> String? {
+        if dest.isDropbox, !session.wrapInFolder {
+            return model.dropboxAuth.account.map { "In \($0.email)'s Dropbox" }
+        }
         if session.wrapInFolder, let source = model.source {
             return "Lands in \(dest.path.last ?? "My Drive") / \(source.lastPathComponent)"
         }

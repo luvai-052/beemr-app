@@ -114,3 +114,7 @@ When Luvai sends a new Beemr.zip, quit Beemr, repeat step 1 and choose **Replace
 3. Optional: delete the folder `~/Library/Application Support/Beemr` (upload history and stats).
 
 You can also remove Beemr's access any time at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+
+## Uploading to a client's Dropbox folder
+
+Only needed for the odd client who shares a Dropbox folder. On the Upload screen, under the **To** card, click **Sending to a client's Dropbox link?**, sign in to Dropbox once, paste the folder link and click **Find folder**. The folder has to be shared with your Dropbox email with **Can edit**. A file request link (`dropbox.com/request/…`) can't be used by apps. Setup details are in DROPBOX.md.

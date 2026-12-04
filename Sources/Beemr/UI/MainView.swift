@@ -19,6 +19,9 @@ struct MainView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) { AccountMenu() }
         }
+        .sheet(isPresented: $model.showingDropbox) {
+            DropboxLinkSheet()
+        }
         .sheet(isPresented: $model.showingPicker) {
             if let provider = model.provider {
                 DrivePickerSheet(provider: provider, initial: model.destination) { picked in

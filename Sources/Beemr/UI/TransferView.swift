@@ -178,13 +178,15 @@ struct TransferView: View {
             HStack(spacing: Theme.Space.s) {
                 if isFinished {
                     Button { openInDrive() } label: {
-                        Label("Open in Drive", systemImage: "arrow.up.right.square").padding(.horizontal, Theme.Space.xs)
+                        Label("Open in \(session.place)", systemImage: "arrow.up.right.square").padding(.horizontal, Theme.Space.xs)
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Theme.accent)
-                    Button { copyLink() } label: { Label("Copy link for editors", systemImage: "link") }
-                        .buttonStyle(.glass)
-                        .help("Copies the Drive folder link. Editors paste it into Beemr's Download screen to get the whole folder fast.")
+                    if session.place == "Drive" {
+                        Button { copyLink() } label: { Label("Copy link for editors", systemImage: "link") }
+                            .buttonStyle(.glass)
+                            .help("Copies the Drive folder link. Editors paste it into Beemr's Download screen to get the whole folder fast.")
+                    }
                     Button { model.selection = .newUpload } label: { Label("New upload", systemImage: "plus") }
                         .buttonStyle(.glass)
                 } else if isQueued {
@@ -203,7 +205,7 @@ struct TransferView: View {
                             .buttonStyle(.glassProminent)
                             .tint(Theme.accent)
                     }
-                    Button { openInDrive() } label: { Label("Open in Drive", systemImage: "arrow.up.right.square") }
+                    Button { openInDrive() } label: { Label("Open in \(session.place)", systemImage: "arrow.up.right.square") }
                         .buttonStyle(.glass)
                     Button(role: .destructive) { model.remove(session) } label: { Label("Stop", systemImage: "stop.fill") }
                         .buttonStyle(.glass)
@@ -216,7 +218,7 @@ struct TransferView: View {
     }
 
     private var landedLabel: String {
-        session.failed.isEmpty ? "Landed. Every file is in Drive" : "Landed, with \(session.failed.count) to retry"
+        session.failed.isEmpty ? "Landed. Every file is in \(session.place)" : "Landed, with \(session.failed.count) to retry"
     }
 
     private var queuedLabel: String {

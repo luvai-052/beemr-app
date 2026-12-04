@@ -23,6 +23,10 @@ if [ -f Config/google-client.json ]; then
 else
   echo "warning: Config/google-client.json not found. The app will show a setup screen." >&2
 fi
+if [ -f Config/dropbox-client.json ]; then
+  cp Config/dropbox-client.json "$APP/Contents/Resources/dropbox-client.json"
+  echo "Bundled Dropbox app key."
+fi
 # App icon: build an .icns from Config/AppIcon.png (1024x1024) with the macOS tools.
 if [ -f Config/AppIcon.png ]; then
   ICONSET="$(mktemp -d)/AppIcon.iconset"

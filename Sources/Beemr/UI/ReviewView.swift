@@ -129,7 +129,7 @@ struct ReviewView: View {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        Text("\(dupes.count) files are already in Drive")
+                        Text("\(dupes.count) files are already in \(session.place)")
                             .font(.system(size: 15, weight: .medium))
                         Text("\(Fmt.bytes(bytes)). Same name and size\(confirmed > 0 ? ", and \(confirmed) matched by checksum" : "").")
                             .font(.callout).foregroundStyle(.secondary)
@@ -179,7 +179,7 @@ struct ReviewView: View {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Text("\(items.count) files share a name with different contents")
                         .font(.system(size: 15, weight: .medium))
-                    Text("Drive keeps both copies side by side. Usually these are re-exports or renamed clips.")
+                    Text("\(session.place) keeps both copies side by side. Usually these are re-exports or renamed clips.")
                         .font(.callout).foregroundStyle(.secondary)
                     Text(items.prefix(3).map(\.file.name).joined(separator: ", ") + (items.count > 3 ? "…" : ""))
                         .font(.meta).foregroundStyle(.tertiary).lineLimit(1)
