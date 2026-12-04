@@ -1,0 +1,7 @@
+.build/
+build/
+*.app
+.DS_Store
+.swiftpm/
+# Your Google OAuth client. Never commit it to a public repo.
+Config/google-client.json
