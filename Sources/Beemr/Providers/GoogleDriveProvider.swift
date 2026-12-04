@@ -15,10 +15,10 @@ final class GoogleDriveProvider: CloudProvider, @unchecked Sendable {
     let preferredChunkSize = 32 * 1024 * 1024
     static let multipartLimit: Int64 = 5 * 1024 * 1024
 
-    private let tokens: TokenStore
+    let tokens: TokenStore
     let throttle: ThrottleCounter
-    private let sessions: [URLSession]
-    private let api = "https://www.googleapis.com/drive/v3"
+    let sessions: [URLSession]
+    let api = "https://www.googleapis.com/drive/v3"
     private let uploadAPI = "https://www.googleapis.com/upload/drive/v3"
     private let fileFields = "id,name,mimeType,size,md5Checksum,driveId,webViewLink"
 
@@ -291,7 +291,7 @@ final class GoogleDriveProvider: CloudProvider, @unchecked Sendable {
 
     /// Sends an authorized request, retrying rate limits, server errors and
     /// dropped connections.
-    private func send(_ request: URLRequest, body: Data? = nil, session: URLSession? = nil) async throws -> (Data, HTTPURLResponse) {
+    func send(_ request: URLRequest, body: Data? = nil, session: URLSession? = nil) async throws -> (Data, HTTPURLResponse) {
         let session = session ?? sessions[0]
         var attempt = 0
         var refreshed = false
@@ -342,20 +342,20 @@ final class GoogleDriveProvider: CloudProvider, @unchecked Sendable {
         if r == "insufficientFilePermissions" || r == "forbidden" { throw ProviderError.http(403, reason.message) }
     }
 
-    private static func errorReason(_ data: Data) -> (reason: String, message: String) {
+    static func errorReason(_ data: Data) -> (reason: String, message: String) {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let err = json?["error"] as? [String: Any]
         let first = (err?["errors"] as? [[String: Any]])?.first
         return (first?["reason"] as? String ?? "", err?["message"] as? String ?? "Unknown error")
     }
 
-    private static func isRetryableStatus(_ code: Int, reason: (reason: String, message: String)) -> Bool {
+    static func isRetryableStatus(_ code: Int, reason: (reason: String, message: String)) -> Bool {
         if code == 429 || (500...599).contains(code) || code == 408 { return true }
         if code == 403 { return ["rateLimitExceeded", "userRateLimitExceeded", "backendError"].contains(reason.reason) }
         return false
     }
 
-    private static func isRetryable(_ error: Error) -> Bool {
+    static func isRetryable(_ error: Error) -> Bool {
         if error is CancellationError { return false }
         if case RetryableError.status(let code) = error {
             return code == 429 || code == 403 || code == 408 || (500...599).contains(code)
@@ -367,7 +367,7 @@ final class GoogleDriveProvider: CloudProvider, @unchecked Sendable {
     }
 
     /// Exponential backoff with full jitter, capped at 64 seconds.
-    private static func backoff(_ attempt: Int) -> Double {
+    static func backoff(_ attempt: Int) -> Double {
         let cap = min(64.0, pow(2.0, Double(attempt)) * 0.5)
         return Double.random(in: cap / 2...cap)
     }

@@ -27,9 +27,10 @@ struct ComposeView: View {
                 }
 
                 HStack(alignment: .top, spacing: Theme.Space.l) {
-                    sourceCard
-                    destinationCard
+                    sourceCard.tourTarget(.fromCard)
+                    destinationCard.tourTarget(.toCard)
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
                 optionsCard
 
@@ -46,6 +47,7 @@ struct ComposeView: View {
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.readyToCheck)
+                    .tourTarget(.checkButton)
 
                     if !model.readyToCheck {
                         Text(model.source == nil ? "Choose a folder to upload" : "Choose where it goes in Drive")
@@ -63,23 +65,14 @@ struct ComposeView: View {
     // MARK: From
 
     private var sourceCard: some View {
-        Card {
+        Card(stretch: true) {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text("From").font(.system(size: 13)).foregroundStyle(.secondary)
                 if let source = model.source {
-                    HStack(spacing: Theme.Space.m) {
-                        Image(systemName: source.path.hasPrefix("/Volumes/") ? "externaldrive" : "folder")
-                            .font(.system(size: 18))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.lastPathComponent).font(.system(size: 15, weight: .medium)).lineLimit(1)
-                            Text(source.deletingLastPathComponent().path(percentEncoded: false))
-                                .font(.meta).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-                        }
-                        Spacer()
-                        Button("Change") { model.chooseSource() }.buttonStyle(.glass)
-                    }
+                    PlacePanel(symbol: source.path.hasPrefix("/Volumes/") ? "externaldrive" : "folder",
+                               title: source.lastPathComponent,
+                               path: source.deletingLastPathComponent().path(percentEncoded: false),
+                               changeTitle: "Change") { model.chooseSource() }
                     if let summary = model.sourceSummary {
                         KindBar(segments: segments(summary))
                         Text("\(summary.files.count) files · \(Fmt.bytes(summary.totalBytes))")
@@ -135,29 +128,15 @@ struct ComposeView: View {
     // MARK: To
 
     private var destinationCard: some View {
-        Card {
+        Card(stretch: true) {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text("To").font(.system(size: 13)).foregroundStyle(.secondary)
                 if let dest = model.destination {
-                    HStack(spacing: Theme.Space.m) {
-                        Image(systemName: dest.root.isShared ? "person.2" : "folder")
-                            .font(.system(size: 18))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(dest.path.last ?? "My Drive").font(.system(size: 15, weight: .medium)).lineLimit(1)
-                            Text(dest.displayPath).font(.meta).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-                        }
-                        Spacer()
-                        Button("Change") { model.showingPicker = true }.buttonStyle(.glass)
-                    }
-                    if session.wrapInFolder, let source = model.source {
-                        HStack(spacing: Theme.Space.s) {
-                            Image(systemName: "arrow.turn.down.right").foregroundStyle(.tertiary)
-                            Text("\(dest.path.last ?? "My Drive") / \(source.lastPathComponent)")
-                                .font(.meta).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
+                    PlacePanel(symbol: dest.root.isShared ? "person.2" : "folder",
+                               title: dest.path.last ?? "My Drive",
+                               path: dest.displayPath,
+                               footnote: landsIn(dest),
+                               changeTitle: "Change") { model.showingPicker = true }
                 } else {
                     Button { model.showingPicker = true } label: {
                         VStack(spacing: Theme.Space.s) {
@@ -178,6 +157,14 @@ struct ComposeView: View {
                 }
             }
         }
+    }
+
+    /// "Lands in Photos / Day 1", or the account it goes to.
+    private func landsIn(_ dest: Destination) -> String? {
+        if session.wrapInFolder, let source = model.source {
+            return "Lands in \(dest.path.last ?? "My Drive") / \(source.lastPathComponent)"
+        }
+        return model.auth.account.map { "In \($0.email)'s Drive" }
     }
 
     // MARK: Options

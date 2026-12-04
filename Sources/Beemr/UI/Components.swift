@@ -117,12 +117,15 @@ struct Stat: View {
 
 /// A grouped card with a hairline, used for setup steps.
 struct Card<Content: View>: View {
+    /// Fill the height the parent offers, so cards side by side match.
+    /// Pair with `.fixedSize(horizontal: false, vertical: true)` on the row.
+    var stretch = false
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(Theme.Space.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: stretch ? .infinity : nil, alignment: .topLeading)
             .background(.background.secondary, in: .rect(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.hairline))
     }
@@ -191,5 +194,50 @@ enum FunScale {
         }
         let films = seconds / 7200
         return String(format: "About %.0f feature film%@ worth of waiting, skipped", films, films >= 1.5 ? "s" : "")
+    }
+}
+
+/// A chosen place (a source folder, a Drive folder, a save folder) drawn as a
+/// solid panel the same shape as the empty drop zone, so a filled card looks as
+/// deliberate as an empty one. Grows to fill its card when the card is stretched.
+struct PlacePanel: View {
+    let symbol: String
+    let title: String
+    let path: String
+    var footnote: String? = nil
+    let changeTitle: String
+    let change: () -> Void
+
+    var body: some View {
+        VStack(spacing: Theme.Space.s) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(Theme.accent.opacity(0.14)))
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(path)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+            if let footnote {
+                Text(footnote)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Button(changeTitle, action: change)
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .padding(.top, Theme.Space.xs)
+        }
+        .padding(Theme.Space.l)
+        .frame(maxWidth: .infinity, minHeight: 136, maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.hairline))
     }
 }

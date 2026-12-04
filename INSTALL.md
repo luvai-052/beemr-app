@@ -51,7 +51,44 @@ While it runs you can close the window: the menu bar shows progress, and uploads
 
 If the Mac sleeps, Wi-Fi drops or you quit, just upload the same folder to the same place again. Beemr continues from where it stopped.
 
-## Tips for fast uploads
+## Downloading a folder from Drive
+
+No more zip chunks from the Drive website.
+
+1. Copy the Drive folder link you were sent (in Beemr, the uploader can click **Copy link for editors**).
+2. Open Beemr and click **Download** in the sidebar. The link is filled in from your clipboard; if not, click **Paste**.
+3. Click **Choose folder** and pick where it goes, for example your editing SSD.
+4. Click **Check and continue**. Beemr shows what's in the folder and skips files you already have.
+5. Untick Videos, Photos or Other files if you only need some of them, then click **Start download**.
+
+You get real folders and files, exactly as they are in Drive. Big videos come down in several pieces at once, every file is checked against Drive's checksum, and if Wi-Fi drops or you quit, starting the same link again continues where it stopped. Google Docs, Sheets and Slides are saved as Word, Excel and PowerPoint files.
+
+If a file says Google has limited downloads for today, it was downloaded a lot recently. Try it again tomorrow or ask whoever shared it to make a copy.
+
+## Copying a camera card to your SSD
+
+1. Plug in the card, or click **Copy a card** in the sidebar. Beemr opens the copy screen.
+2. Choose **Whole card**, or **By folder** / **By day** to tick just the folders, days or clips you need.
+3. The first time, choose where **videos** and **photos** go. Beemr remembers them. Turn on **Also copy to a backup drive** for a second copy.
+4. Click **Copy**. Each card gets its own dated folder with the card's folders kept as they are.
+5. Wait for the green banner: **All N files verified against the card. Nothing missed.** Then click **Eject card**.
+
+How it makes sure nothing is missed:
+- Every picked file goes on a list first, and at the end each one is either verified or failed. The counts always add up to the list.
+- Each file is read back from the SSD and its checksum compared with the card. Only a match counts.
+- If anything fails you get a red banner, a sound and a notification. **Retry failed files** copies only those. Don't format the card until it's green.
+- Nothing on the card is ever changed or deleted, and a different file already on the SSD is never overwritten (the card's copy is saved beside it).
+- A report (`Beemr copy report ….txt`) listing every file, its checksum and where it went is saved in the dated folder.
+
+No card reader prompt? Use **File › Copy a Card to SSD…** (⇧⌘O), or turn it back on in **Settings › Cards**.
+
+## Starting an upload later
+
+On the **Ready to upload** screen, click **Start later** and choose **Tonight at 1:00 AM**, **In 1 hour** or a time of your own. Keep the Mac plugged in with the lid open. To start it right away instead, right-click it in the sidebar and choose **Start now**.
+
+The **How it works** page in the sidebar shows all of this as short step-by-step flows, and **Take the tour** (also in the Help menu) walks you through the real screens. The tour also shows once by itself the first time you open a new version.
+
+## Tips for fast uploads and downloads
 
 - Plug in to power. Low Power Mode on battery slows uploads a lot.
 - Use Wi-Fi close to the router, or Ethernet. On a phone hotspot Beemr automatically uses fewer connections.

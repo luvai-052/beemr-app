@@ -182,8 +182,9 @@ struct TransferView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Theme.accent)
-                    Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
+                    Button { copyLink() } label: { Label("Copy link for editors", systemImage: "link") }
                         .buttonStyle(.glass)
+                        .help("Copies the Drive folder link. Editors paste it into Beemr's Download screen to get the whole folder fast.")
                     Button { model.selection = .newUpload } label: { Label("New upload", systemImage: "plus") }
                         .buttonStyle(.glass)
                 } else if isQueued {

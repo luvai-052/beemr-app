@@ -30,12 +30,14 @@ struct SignInView: View {
                     Text("Get a shoot off your drive and into the team folder")
                         .font(.system(size: 32, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Beemr sends several files at once, picks up after a dropped connection, skips what's already in Drive and checks every file when it lands.")
+                    Text("Beemr sends several files at once, picks up after a dropped connection, skips what's already in Drive and checks every file when it lands. It brings Drive folders back down the same way, and copies camera cards to your SSD.")
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: 440, alignment: .leading)
                 }
+                AdvantageCard()
+                    .frame(maxWidth: 460, alignment: .leading)
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     if model.auth.isSigningIn {
                         HStack(spacing: Theme.Space.m) {
@@ -74,6 +76,65 @@ struct SignInView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.fill)
         }
+    }
+}
+
+/// The case for Beemr in one glance: a worked example, clearly labelled as one.
+/// Numbers: 150 GB on a 300 Mbps line is about 67 minutes at full speed
+/// (Beemr's parallel lanes get close to that). One file at a time over a single
+/// connection usually reaches a quarter of it, about 4 hours 30 minutes.
+private struct AdvantageCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("A 150 GB shoot on a 300 Mbps line")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Text("Example")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.fill))
+            }
+            bar("Drive website, one file at a time", "about 4h 30m", fraction: 1, color: Color.secondary.opacity(0.35))
+            bar("Beemr, several files at once", "about 1h 10m", fraction: 0.26, color: Theme.accent)
+            HStack(spacing: Theme.Space.l) {
+                point("arrow.triangle.2.circlepath", "Resumes after a drop")
+                point("square.on.square", "Skips what's there")
+                point("checkmark.seal", "Checks every file")
+            }
+            .padding(.top, Theme.Space.xs)
+        }
+        .padding(Theme.Space.l)
+        .background(.background.secondary, in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.hairline))
+    }
+
+    private func bar(_ label: String, _ time: String, fraction: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+                Spacer()
+                Text(time).font(.system(size: 12, weight: .medium).monospacedDigit())
+            }
+            GeometryReader { geo in
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(color)
+                    .frame(width: max(6, geo.size.width * fraction))
+            }
+            .frame(height: 8)
+        }
+    }
+
+    private func point(_ symbol: String, _ text: String) -> some View {
+        Label {
+            Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
+        }
+        .labelStyle(.titleAndIcon)
+        .lineLimit(1)
     }
 }
 
@@ -134,14 +195,44 @@ struct SetupNeededView: View {
 struct Wordmark: View {
     var body: some View {
         HStack(spacing: Theme.Space.s) {
-            // Mark: three lanes, the middle one carrying the load.
-            VStack(alignment: .leading, spacing: 3) {
-                Capsule().frame(width: 10, height: 3).foregroundStyle(.secondary)
-                Capsule().frame(width: 16, height: 3).foregroundStyle(Theme.accent)
-                Capsule().frame(width: 7, height: 3).foregroundStyle(.secondary)
-            }
-            .frame(width: 18)
+            BeemrMark().frame(width: 20, height: 20)
             Text("Beemr").font(.system(size: 17, weight: .semibold))
         }
+    }
+}
+
+/// The app icon's mark at small size: the amber lane beams up to Drive,
+/// the darker one brings files back down.
+struct BeemrMark: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let u = size.width / 100
+            func lane(y: CGFloat, from x0: CGFloat, to x1: CGFloat, head: CGFloat, color: Color) {
+                var p = Path()
+                p.addRoundedRect(in: CGRect(x: x0 * u, y: (y - 5) * u, width: (x1 - x0) * u, height: 10 * u),
+                                 cornerSize: CGSize(width: 5 * u, height: 5 * u))
+                var h = Path()
+                let tip = head > 0 ? x1 + head : x0 + head
+                let base = head > 0 ? x1 : x0
+                h.move(to: CGPoint(x: base * u, y: (y - 11) * u))
+                h.addLine(to: CGPoint(x: tip * u, y: y * u))
+                h.addLine(to: CGPoint(x: base * u, y: (y + 11) * u))
+                h.closeSubpath()
+                ctx.fill(p, with: .color(color))
+                ctx.fill(h, with: .color(color))
+            }
+            ctx.translateBy(x: size.width / 2, y: size.height / 2)
+            ctx.rotate(by: .degrees(-45))
+            ctx.translateBy(x: -size.width / 2, y: -size.height / 2)
+            func pill(y: CGFloat, from x0: CGFloat, to x1: CGFloat) {
+                let r = CGRect(x: x0 * u, y: (y - 4) * u, width: (x1 - x0) * u, height: 8 * u)
+                ctx.fill(Path(roundedRect: r, cornerRadius: 4 * u), with: .color(.secondary.opacity(0.55)))
+            }
+            pill(y: 20, from: 34, to: 60)
+            lane(y: 36, from: 12, to: 72, head: 18, color: Theme.accent)
+            lane(y: 60, from: 28, to: 88, head: -18, color: Theme.accent.opacity(0.55))
+            pill(y: 76, from: 42, to: 68)
+        }
+        .accessibilityHidden(true)
     }
 }

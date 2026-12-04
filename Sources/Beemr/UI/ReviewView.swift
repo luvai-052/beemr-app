@@ -7,6 +7,8 @@ struct ReviewView: View {
     @ViewState private var skipDuplicates = true
     @ViewState private var skipConflicts = false
     @ViewState private var showDuplicateList = false
+    @ViewState private var pickingTime = false
+    @ViewState private var pickedTime = Date().addingTimeInterval(3600)
 
     var body: some View {
         ScrollView {
@@ -48,6 +50,47 @@ struct ReviewView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(session.included.isEmpty)
 
+                    Menu {
+                        Button("Tonight at \(Self.nextOneAM.formatted(date: .omitted, time: .shortened))") {
+                            model.enqueueDraft(at: Self.nextOneAM)
+                        }
+                        Button("In 1 hour") { model.enqueueDraft(at: Date().addingTimeInterval(3600)) }
+                        Divider()
+                        Button("Pick a time…") { pickingTime = true }
+                    } label: {
+                        Label("Start later", systemImage: "clock")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .fixedSize()
+                    .disabled(session.included.isEmpty)
+                    .help("Queue this upload to start at a set time, for example overnight")
+                    .popover(isPresented: $pickingTime, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: Theme.Space.m) {
+                            Text("Start this upload at").font(.system(size: 13, weight: .medium))
+                            DatePicker("", selection: $pickedTime, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+                                .labelsHidden()
+                                .datePickerStyle(.field)
+                            Text("Keep the Mac plugged in with the lid open. Beemr stops it from going to sleep while it waits.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Spacer()
+                                Button("Cancel") { pickingTime = false }
+                                Button("Schedule") {
+                                    pickingTime = false
+                                    model.enqueueDraft(at: pickedTime)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accent)
+                            }
+                        }
+                        .padding(Theme.Space.l)
+                        .frame(width: 280)
+                    }
+
                     Button("Back") { model.startOver() }
                         .buttonStyle(.glass)
                         .controlSize(.large)
@@ -63,6 +106,12 @@ struct ReviewView: View {
             .frame(maxWidth: 1040, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// The next 1:00 AM from now.
+    static var nextOneAM: Date {
+        let cal = Calendar.current
+        return cal.nextDate(after: Date(), matching: DateComponents(hour: 1, minute: 0), matchingPolicy: .nextTime) ?? Date().addingTimeInterval(3600)
     }
 
     private var segments: [(FileKind, Int64, Int)] {

@@ -25,7 +25,19 @@ struct BeemrApp: App {
                 }
                 .keyboardShortcut("o")
                 .disabled(!model.canEditDraft)
+                Button("Copy a Card to SSD…") {
+                    if let url = OffloadView.pickFolder("Choose the card or folder to copy") { model.openOffload(url, activate: false) }
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
             }
+            CommandGroup(replacing: .help) {
+                Button("Take the Tour") { Tour.shared.start() }
+                Button("How It Works") { model.selection = .guide }
+            }
+        }
+
+        Settings {
+            SettingsView()
         }
 
         MenuBarExtra(isInserted: Binding(get: { model.hasActiveJob }, set: { _ in })) {
@@ -73,7 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum SidebarItem: Hashable {
     case newUpload
     case job(UUID)
+    case download
+    case downloadJob(UUID)
+    case offload(UUID)
+    case cards
     case stats
+    case guide
 }
 
 /// App-wide state: sign-in, the upload being set up, the queue and stats.
@@ -90,6 +107,17 @@ final class AppModel {
     private(set) var draft: UploadSession?
     /// Checked uploads, in order. One runs at a time with all its parallel lanes.
     private(set) var jobs: [UploadSession] = []
+    /// The download being set up on the Download screen.
+    private(set) var downloadDraft: DownloadSession?
+    /// Started downloads. They run alongside uploads (the other direction of the line).
+    private(set) var downloads: [DownloadSession] = []
+    /// Camera cards plugged in this session, newest last.
+    private(set) var offloads: [OffloadSession] = []
+    /// What's typed or pasted in the Drive link field.
+    var downloadLinkText = ""
+    var downloadDestination: URL? {
+        didSet { UserDefaults.standard.set(downloadDestination?.path, forKey: Self.downloadDestinationKey) }
+    }
     var selection: SidebarItem? = .newUpload
 
     var source: URL?
@@ -100,19 +128,29 @@ final class AppModel {
     var showingPicker = false
 
     private static let destinationKey = "lastDestination"
+    private static let downloadDestinationKey = "lastDownloadDestination"
     private var badgeTimer: Timer?
 
     private init() {
         if let tokens = auth.tokens {
             provider = GoogleDriveProvider(tokens: tokens, throttle: throttle)
             draft = makeSession()
+            downloadDraft = makeDownloadSession()
+        }
+        if let path = UserDefaults.standard.string(forKey: Self.downloadDestinationKey),
+           FileManager.default.fileExists(atPath: path) {
+            downloadDestination = URL(fileURLWithPath: path, isDirectory: true)
         }
         if let data = UserDefaults.standard.data(forKey: Self.destinationKey) {
             destination = try? JSONDecoder().decode(Destination.self, from: data)
         }
         badgeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            Task { @MainActor in AppModel.shared.updateDockBadge() }
+            Task { @MainActor in
+                AppModel.shared.updateDockBadge()
+                AppModel.shared.tickSchedule()
+            }
         }
+        watchCards()
     }
 
     private func makeSession() -> UploadSession? {
@@ -124,6 +162,74 @@ final class AppModel {
         }
         return s
     }
+
+    private func makeDownloadSession() -> DownloadSession? {
+        guard let provider else { return nil }
+        let s = DownloadSession(provider: provider, throttle: throttle)
+        s.onEnd = { [weak self] finished in self?.stats.record(finished) }
+        return s
+    }
+
+    // MARK: Download
+
+    var parsedDownloadLink: DriveLink? { DriveLink.parse(downloadLinkText) }
+
+    var canEditDownload: Bool {
+        guard let d = downloadDraft, auth.account != nil else { return false }
+        switch d.phase {
+        case .idle, .failed: return true
+        default: return false
+        }
+    }
+
+    var readyToCheckDownload: Bool { parsedDownloadLink != nil && downloadDestination != nil && canEditDownload }
+
+    func chooseDownloadDestination() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Download here"
+        panel.message = "Choose where the Drive folder goes, for example your editing SSD."
+        if let downloadDestination { panel.directoryURL = downloadDestination }
+        if panel.runModal() == .OK, let url = panel.url { downloadDestination = url }
+    }
+
+    func checkDownload() {
+        guard let link = parsedDownloadLink, let dest = downloadDestination, let d = downloadDraft else { return }
+        d.prepare(link: link, into: dest)
+    }
+
+    func cancelDownloadCheck() {
+        downloadDraft?.cancel()
+        downloadDraft = makeDownloadSession()
+    }
+
+    /// Starts the checked download and frees the Download screen for the next one.
+    func startDownload() {
+        guard let d = downloadDraft, d.phase == .review else { return }
+        d.start()
+        downloads.append(d)
+        selection = .downloadJob(d.id)
+        downloadDraft = makeDownloadSession()
+        downloadLinkText = ""
+    }
+
+    func download(_ id: UUID) -> DownloadSession? { downloads.first { $0.id == id } }
+
+    func remove(_ d: DownloadSession) {
+        d.cancel()
+        downloads.removeAll { $0.id == d.id }
+        if selection == .downloadJob(d.id) { selection = .download }
+    }
+
+    func clearFinishedDownloads() {
+        downloads.removeAll { $0.phase == .finished }
+        if case .downloadJob(let id) = selection, !downloads.contains(where: { $0.id == id }) { selection = .download }
+    }
+
+    var runningDownload: DownloadSession? { downloads.first { $0.phase == .downloading } }
 
     // MARK: Draft
 
@@ -175,12 +281,16 @@ final class AppModel {
     // MARK: Queue
 
     var runningJob: UploadSession? { jobs.first { $0.isActive } }
-    var hasActiveJob: Bool { jobs.contains { $0.isActive || $0.phase == .queued } }
+    var hasActiveJob: Bool {
+        jobs.contains { $0.isActive || $0.phase == .queued } || downloads.contains { $0.isActive }
+            || offloads.contains { $0.isActive }
+    }
     var queueIsBusy: Bool { runningJob != nil }
 
     /// Moves the checked draft into the queue and starts it if nothing else runs.
-    func enqueueDraft() {
+    func enqueueDraft(at startAt: Date? = nil) {
         guard let draft, draft.phase == .review else { return }
+        draft.startAt = startAt
         draft.enqueue()
         jobs.append(draft)
         selection = .job(draft.id)
@@ -192,8 +302,113 @@ final class AppModel {
 
     /// Starts the next queued job when the queue is free.
     func pump() {
-        guard runningJob == nil, let next = jobs.first(where: { $0.phase == .queued }) else { return }
+        let now = Date()
+        guard runningJob == nil,
+              let next = jobs.first(where: { $0.phase == .queued && ($0.startAt.map { $0 <= now } ?? true) })
+        else { return }
+        next.startAt = nil
         next.start()
+    }
+
+    // MARK: Scheduled uploads
+
+    private var scheduleActivity: NSObjectProtocol?
+
+    /// Jobs waiting for their start time.
+    var scheduledJobs: [UploadSession] { jobs.filter { $0.phase == .queued && $0.startAt != nil } }
+
+    /// Runs every second: starts a scheduled job when its time comes, and keeps
+    /// the Mac from idling to sleep while one is waiting.
+    func tickSchedule() {
+        let waiting = !scheduledJobs.isEmpty
+        if waiting, scheduleActivity == nil {
+            scheduleActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.idleSystemSleepDisabled], reason: "Waiting to start a scheduled upload")
+        } else if !waiting, let a = scheduleActivity {
+            ProcessInfo.processInfo.endActivity(a)
+            scheduleActivity = nil
+        }
+        if waiting, runningJob == nil,
+           scheduledJobs.contains(where: { ($0.startAt ?? .distantFuture) <= Date() }) {
+            pump()
+        }
+    }
+
+    func startNow(_ job: UploadSession) {
+        guard job.phase == .queued else { return }
+        job.startAt = nil
+        if let i = jobs.firstIndex(where: { $0.id == job.id }), let first = jobs.firstIndex(where: { $0.phase == .queued }), i > first {
+            let j = jobs.remove(at: i)
+            jobs.insert(j, at: first)
+        }
+        pump()
+    }
+
+    // MARK: Camera cards
+
+    private var mountObserver: NSObjectProtocol?
+    private var unmountObserver: NSObjectProtocol?
+
+    private func watchCards() {
+        let center = NSWorkspace.shared.notificationCenter
+        mountObserver = center.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { note in
+            guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            Task { @MainActor in AppModel.shared.cardMounted(url) }
+        }
+        unmountObserver = center.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { note in
+            guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            Task { @MainActor in AppModel.shared.cardUnmounted(url) }
+        }
+        // Cards already in the reader when Beemr opens.
+        let keys: [URLResourceKey] = [.volumeIsRemovableKey]
+        for url in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        where url.path.hasPrefix("/Volumes/") && OffloadSession.isCameraCard(url) {
+            if OffloadSettings.shared.offerOnInsert { openOffload(url, activate: false) }
+        }
+    }
+
+    private func cardMounted(_ url: URL) {
+        guard OffloadSettings.shared.offerOnInsert, OffloadSession.isCameraCard(url) else { return }
+        openOffload(url, activate: true)
+    }
+
+    private func cardUnmounted(_ url: URL) {
+        for o in offloads where o.card.standardizedFileURL.path == url.standardizedFileURL.path {
+            o.removed = true
+            if o.phase == .copying { o.stop() }
+            if o.phase == .ready || o.phase == .scanning { remove(o) }
+        }
+    }
+
+    /// Shows the copy screen for a card (or any folder picked from the menu).
+    func openOffload(_ url: URL, activate: Bool) {
+        if let existing = offloads.first(where: { $0.card.standardizedFileURL.path == url.standardizedFileURL.path
+                && (!$0.removed || !$0.allVerified) }) {
+            // A card pulled out mid-copy and put back picks up where it was, so Retry works.
+            existing.removed = false
+            selection = .offload(existing.id)
+        } else {
+            let o = OffloadSession(card: url)
+            offloads.append(o)
+            selection = .offload(o.id)
+        }
+        if activate {
+            NSApp.activate()
+            NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func offload(_ id: UUID) -> OffloadSession? { offloads.first { $0.id == id } }
+
+    func remove(_ o: OffloadSession) {
+        o.stop()
+        offloads.removeAll { $0.id == o.id }
+        if selection == .offload(o.id) { selection = .newUpload }
+    }
+
+    func clearFinishedOffloads() {
+        offloads.removeAll { $0.phase == .finished && $0.allVerified }
+        if case .offload(let id) = selection, !offloads.contains(where: { $0.id == id }) { selection = .newUpload }
     }
 
     func position(of job: UploadSession) -> Int? {
@@ -224,14 +439,16 @@ final class AppModel {
     // MARK: Dock and menu bar
 
     var menuBarLabel: String {
-        guard let job = runningJob else {
-            return jobs.contains { $0.phase == .queued } ? "Queued" : ""
-        }
-        return "\(Int(job.progress * 100))%"
+        if let job = runningJob { return "\(Int(job.progress * 100))%" }
+        if let d = runningDownload { return "↓\(Int(d.progress * 100))%" }
+        if let o = offloads.first(where: { $0.isActive }) { return "Card \(Int(o.progress * 100))%" }
+        if !scheduledJobs.isEmpty { return "Scheduled" }
+        return jobs.contains { $0.phase == .queued } ? "Queued" : ""
     }
 
     private func updateDockBadge() {
         let label: String? = runningJob.map { "\(Int($0.progress * 100))%" }
+            ?? runningDownload.map { "↓\(Int($0.progress * 100))%" }
         if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
@@ -239,6 +456,10 @@ final class AppModel {
         jobs.forEach { $0.cancel() }
         jobs = []
         draft?.cancel()
+        downloads.forEach { $0.cancel() }
+        downloads = []
+        downloadDraft?.cancel()
+        Task { await DownloadResume.shared.removeAll() }
         auth.signOut()
     }
 

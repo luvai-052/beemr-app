@@ -86,6 +86,8 @@ final class UploadSession {
     let createdAt = Date()
     /// Called once when the run ends (finished, or stopped after some files).
     var onEnd: ((UploadSession) -> Void)?
+    /// When set, the job waits in the queue until this time.
+    var startAt: Date?
     private var reportedEnd = false
 
     var options = ScanOptions()
