@@ -5,12 +5,12 @@ import SwiftUI
 struct DropboxLinkSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @ViewState private var link = ""
     @ViewState private var checking = false
     @ViewState private var error: String?
     @ViewState private var found: Destination?
 
     private var auth: DropboxAuthModel { model.dropboxAuth }
+    private var link: String { model.dropboxLinkText }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
@@ -30,41 +30,32 @@ struct DropboxLinkSheet: View {
             if !auth.isConfigured {
                 Text("This copy of Beemr isn't set up for Dropbox yet. See DROPBOX.md in the project.")
                     .foregroundStyle(.secondary)
-            } else if let account = auth.account {
-                HStack {
-                    Label(account.email, systemImage: "person.crop.circle")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Sign out") { auth.signOut(); found = nil }
-                        .buttonStyle(.link).font(.system(size: 12))
-                }
-                TextField("Paste the Dropbox folder link", text: $link)
+            } else {
+                steps
+                TextField("Paste the Dropbox folder link", text: Binding(get: { model.dropboxLinkText }, set: { model.dropboxLinkText = $0 }))
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit(resolve)
-                    .onChange(of: link) { _, _ in found = nil; error = nil }
+                    .onSubmit(primary)
+                    .onChange(of: model.dropboxLinkText) { _, _ in found = nil; error = nil }
                 if let found {
                     PlacePanel(symbol: "shippingbox", title: found.path.last ?? "Dropbox",
                                path: found.displayPath, footnote: "Files upload here, several at a time",
-                               changeTitle: "Clear") { link = ""; self.found = nil }
+                               changeTitle: "Clear") { model.dropboxLinkText = ""; self.found = nil }
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(Theme.negative)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("A file request link (dropbox.com/request/…) can't be used by apps. Ask the client to share the folder with your Dropbox email instead.")
-                    .font(.system(size: 11)).foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Sign in to Dropbox once. Beemr only uses it for folders you pick here.")
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Button(auth.isSigningIn ? "Waiting for the browser…" : "Sign in to Dropbox") { auth.signIn() }
-                        .buttonStyle(.glassProminent).tint(Theme.accent)
-                        .disabled(auth.isSigningIn)
-                    if auth.isSigningIn { Button("Cancel") { auth.cancelSignIn() }.buttonStyle(.glass) }
-                }
                 if let e = auth.errorMessage { Text(e).font(.callout).foregroundStyle(Theme.negative) }
+                if let account = auth.account {
+                    HStack {
+                        Label("Dropbox: \(account.email)", systemImage: "person.crop.circle")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Sign out") { auth.signOut(); found = nil }
+                            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
             }
 
             HStack {
@@ -72,12 +63,12 @@ struct DropboxLinkSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(.glass)
-                if auth.account != nil {
+                if auth.isConfigured {
                     if found == nil {
-                        Button(checking ? "Checking…" : "Find folder", action: resolve)
+                        Button(primaryTitle, action: primary)
                             .buttonStyle(.glassProminent).tint(Theme.accent)
                             .keyboardShortcut(.defaultAction)
-                            .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || checking)
+                            .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || checking || auth.isSigningIn)
                     } else {
                         Button("Use this folder") {
                             model.destination = found
@@ -93,9 +84,42 @@ struct DropboxLinkSheet: View {
         .frame(width: 520)
         .onAppear {
             if link.isEmpty, let clip = NSPasteboard.general.string(forType: .string), clip.contains("dropbox.com/") {
-                link = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                model.dropboxLinkText = clip.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
+        // Signed in from here: carry straight on and find the folder.
+        .onChange(of: auth.account) { _, new in
+            if new != nil, !link.isEmpty, found == nil { resolve() }
+        }
+    }
+
+    /// Three numbered steps so it's clear what happens, with the current one lit.
+    private var steps: some View {
+        let signedIn = auth.account != nil
+        return VStack(alignment: .leading, spacing: 6) {
+            step(1, "Paste the folder link the client shared", done: !link.isEmpty)
+            step(2, signedIn ? "Signed in to Dropbox" : "Sign in to Dropbox (once, in your browser)", done: signedIn)
+            step(3, "Beemr finds the folder, then upload as usual", done: found != nil)
+        }
+        .font(.system(size: 12))
+    }
+
+    private func step(_ n: Int, _ text: String, done: Bool) -> some View {
+        HStack(spacing: Theme.Space.s) {
+            Image(systemName: done ? "checkmark.circle.fill" : "\(n).circle")
+                .foregroundStyle(done ? Theme.positive : .secondary)
+            Text(text).foregroundStyle(done ? .primary : .secondary)
+        }
+    }
+
+    private var primaryTitle: String {
+        if auth.isSigningIn { return "Waiting for the browser…" }
+        if checking { return "Checking…" }
+        return auth.account == nil ? "Sign in to Dropbox and continue" : "Find folder"
+    }
+
+    private func primary() {
+        if auth.account == nil { auth.signIn() } else { resolve() }
     }
 
     private func resolve() {

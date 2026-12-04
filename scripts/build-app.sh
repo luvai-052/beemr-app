@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP=build/Beemr.app
-VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION:-0.6.0}"
 
 echo "Compiling (release)…"
 swift build -c release --arch arm64

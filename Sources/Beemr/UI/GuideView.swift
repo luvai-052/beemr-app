@@ -5,7 +5,7 @@ import SwiftUI
 /// RELEASE RULE: every time a feature ships or changes, update `Guide.flows`
 /// (and `Guide.version`) in the same commit. See RELEASING.md.
 enum Guide {
-    static let version = "v0.4"
+    static let version = "v0.5"
 
     struct Step: Identifiable {
         let symbol: String
@@ -30,9 +30,9 @@ enum Guide {
             Step(symbol: "checklist", title: "Check and continue", detail: "Files already in Drive are skipped"),
             Step(symbol: "checkmark.seal", title: "Start upload", detail: "Every file is checked when it lands"),
         ]),
-        Flow(title: "Download a folder", symbol: "arrow.down", summary: "A Drive link to real files on your SSD. No zips.", steps: [
-            Step(symbol: "link", title: "Copy the link", detail: "The Drive folder you were sent"),
-            Step(symbol: "doc.on.clipboard", title: "Click Download", detail: "The link fills in from your clipboard"),
+        Flow(title: "Download a folder", symbol: "arrow.down", summary: "A Drive or Dropbox link to real files on your SSD. No zips.", steps: [
+            Step(symbol: "link", title: "Copy the link", detail: "The Drive or Dropbox folder you were sent"),
+            Step(symbol: "doc.on.clipboard", title: "Click Download", detail: "The link fills in. Dropbox asks you to sign in once"),
             Step(symbol: "externaldrive", title: "Choose where it goes", detail: "For example your editing SSD"),
             Step(symbol: "checkmark.seal", title: "Start download", detail: "Big videos come down in pieces at once"),
         ]),
@@ -40,7 +40,13 @@ enum Guide {
             Step(symbol: "sdcard", title: "Plug in the card", detail: "Or press Copy a card"),
             Step(symbol: "checklist", title: "Pick what to copy", detail: "Whole card, or some folders, days or clips"),
             Step(symbol: "checkmark.seal", title: "Copy and check", detail: "Each file is read back and compared with the card"),
-            Step(symbol: "eject", title: "Eject when it's green", detail: "Red means retry the failed files first"),
+            Step(symbol: "checkmark.seal", title: "Wait for Safe to format", detail: "Only shown when the whole card is verified"),
+        ]),
+        Flow(title: "A client's Dropbox folder", symbol: "shippingbox", summary: "Rarely needed. For a client who shares a Dropbox folder with you.", steps: [
+            Step(symbol: "envelope.open", title: "Accept their invite", detail: "They share the folder with Can edit"),
+            Step(symbol: "person.crop.circle", title: "Open your account menu", detail: "Top right, then Upload to a Dropbox folder"),
+            Step(symbol: "link", title: "Paste the folder link", detail: "Sign in to Dropbox the first time"),
+            Step(symbol: "arrow.up", title: "Upload as usual", detail: "Checked file by file, like Drive"),
         ]),
         Flow(title: "Run it later", symbol: "clock", summary: "Start a big upload overnight when the line is quiet.", steps: [
             Step(symbol: "checklist", title: "Check and continue", detail: "Set up the upload as usual"),

@@ -29,6 +29,7 @@ struct OffloadView: View {
                 case .failed(let message):
                     Card { Text(message).foregroundStyle(Theme.negative) }
                 case .ready:
+                    if let prev = session.previousCopy { alreadyCopied(prev) }
                     pickCard
                     destinations
                     startRow
@@ -65,7 +66,7 @@ struct OffloadView: View {
     private var headline: String {
         switch session.phase {
         case .copying: "Copying \(session.cardName)"
-        case .finished: session.allVerified ? "\(session.cardName) is copied" : "Some files were NOT copied"
+        case .finished: session.safeToFormat ? "\(session.cardName) is safe to format" : session.allVerified ? "Selected files are copied" : "Some files were NOT copied"
         case .stopped: "Copy stopped"
         default: "Copy \(session.cardName) to your SSD"
         }
@@ -81,6 +82,21 @@ struct OffloadView: View {
         case .copying: "Each file is read back from the SSD and checked against the card."
         default: "Nothing on the card is ever changed or deleted."
         }
+    }
+
+    private func alreadyCopied(_ m: CardHistory.Match) -> some View {
+        let when = m.date.formatted(date: .abbreviated, time: .shortened)
+        let text = m.all
+            ? "You already copied this card on \(when), and all \(m.total.formatted()) files were verified. Copying again checks each file and copies nothing twice."
+            : "\(m.covered.formatted()) of \(m.total.formatted()) files on this card were already copied and verified on \(when). Only the new ones need copying."
+        return HStack(alignment: .top, spacing: Theme.Space.m) {
+            Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
+            Text(text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Theme.accent)
+        .padding(Theme.Space.l)
+        .background(Theme.accent.opacity(0.1), in: .rect(cornerRadius: 12))
     }
 
     // MARK: What to copy
@@ -204,6 +220,23 @@ struct OffloadView: View {
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
+                if !session.spaceNeeds.isEmpty {
+                    Divider().opacity(0.5)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Space").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                        ForEach(session.spaceNeeds) { n in
+                            Label {
+                                Text(n.free == nil ? "\(n.drive): not plugged in"
+                                     : "\(n.drive): needs \(Fmt.bytes(n.need)), \(Fmt.bytes(n.free ?? 0)) free")
+                                    .monospacedDigit()
+                            } icon: {
+                                Image(systemName: n.fits ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                                    .foregroundStyle(n.fits ? Theme.positive : Theme.negative)
+                            }
+                            .font(.system(size: 13))
+                        }
+                    }
+                }
                 Text("Each card gets its own folder, named \u{201C}\(session.subfolderName)\u{201D}, with the card's folders kept as they are.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -280,15 +313,19 @@ struct OffloadView: View {
         let failed = session.failedEntries.count
         let waiting = session.pendingCount
         let total = session.entries.count
-        let text: String = if ok {
-            "All \(total.formatted()) files verified against the card. Nothing missed."
+        let backup = session.usedBackup ? ", on the SSD and the backup drive" : ""
+        let proxies = OffloadSettings.shared.skipProxies && session.leftOutOnCard > 0 ? " Camera proxy files were left out by your setting." : ""
+        let text: String = if ok && session.safeToFormat {
+            "Safe to format. All \(total.formatted()) files verified against the card\(backup).\(proxies)"
+        } else if ok {
+            "Selected files safe. All \(total.formatted()) verified\(backup). The rest of the card isn't copied, so don't format it."
         } else if failed > 0 {
             "\(failed.formatted()) of \(total.formatted()) files NOT copied. Don't format this card."
         } else {
             "\(waiting.formatted()) of \(total.formatted()) files not copied yet. Don't format this card."
         }
         return HStack(spacing: Theme.Space.m) {
-            Image(systemName: ok ? "checkmark.seal.fill" : "exclamationmark.octagon.fill")
+            Image(systemName: session.safeToFormat ? "checkmark.seal.fill" : ok ? "checkmark.circle.fill" : "exclamationmark.octagon.fill")
                 .font(.system(size: 22))
             Text(text).font(.system(size: 15, weight: .semibold))
             Spacer(minLength: 0)

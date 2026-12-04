@@ -252,7 +252,7 @@ final class DropboxProvider: CloudProvider, @unchecked Sendable {
 
     // MARK: Requests
 
-    private func rpc(_ endpoint: String, _ body: [String: Any]) async throws -> [String: Any] {
+    func rpc(_ endpoint: String, _ body: [String: Any]) async throws -> [String: Any] {
         var req = URLRequest(url: URL(string: "\(api)/\(endpoint)")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

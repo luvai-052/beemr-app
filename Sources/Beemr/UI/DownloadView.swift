@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Download screen: paste a Drive link, pick where it goes, review, go.
+/// The Download screen: paste a Drive or Dropbox link, pick where it goes, review, go.
 struct DownloadSetupView: View {
     @Environment(AppModel.self) private var model
     @Bindable var session: DownloadSession
@@ -23,8 +23,8 @@ struct DownloadSetupView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.xxl) {
                 VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    Text("Pull a folder down from Drive").font(.system(size: 28, weight: .medium))
-                    Text("Paste the Drive link you were sent. Beemr brings the whole folder down as real files and folders, several at a time, with no zips to unpack.")
+                    Text("Pull a folder down").font(.system(size: 28, weight: .medium))
+                    Text("Paste the Google Drive or Dropbox link you were sent. Beemr brings the whole folder down as real files and folders, several at a time, with no zips to unpack.")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 560, alignment: .leading)
                 }
@@ -41,7 +41,7 @@ struct DownloadSetupView: View {
                 HStack(alignment: .top, spacing: Theme.Space.l) {
                     Card(stretch: true) {
                         VStack(alignment: .leading, spacing: Theme.Space.m) {
-                            Text("Drive link").font(.system(size: 13)).foregroundStyle(.secondary)
+                            Text("Drive or Dropbox link").font(.system(size: 13)).foregroundStyle(.secondary)
                             HStack(spacing: Theme.Space.s) {
                                 TextField("https://drive.google.com/drive/folders/…", text: $model.downloadLinkText)
                                     .textFieldStyle(.roundedBorder)
@@ -49,19 +49,25 @@ struct DownloadSetupView: View {
                                 Button("Paste") { pasteFromClipboard(force: true) }
                                     .buttonStyle(.glass)
                             }
-                            if let link = model.parsedDownloadLink {
+                            if case .drive(let link) = model.parsedDownloadLink {
                                 PlacePanel(symbol: "link",
                                            title: fromClipboard ? "Link pasted from your clipboard" : "Drive link ready",
                                            path: "ID " + link.id,
                                            footnote: "Beemr reads the folder when you continue",
                                            changeTitle: "Clear") { model.downloadLinkText = "" }
+                            } else if case .dropbox(let url) = model.parsedDownloadLink {
+                                dropboxPanel(url)
+                            } else if DropboxLink.isRequestLink(model.downloadLinkText) {
+                                hintPanel(symbol: "exclamationmark.triangle",
+                                          text: "That's a Dropbox file request link, for sending files to someone. Ask for the folder's share link instead.",
+                                          warning: true)
                             } else if !model.downloadLinkText.isEmpty {
                                 hintPanel(symbol: "exclamationmark.triangle",
-                                          text: "That doesn't look like a Google Drive link. Copy it again from Drive's Share › Copy link.",
+                                          text: "That doesn't look like a Google Drive or Dropbox link. Copy it again from Share › Copy link.",
                                           warning: true)
                             } else {
                                 hintPanel(symbol: "link.badge.plus",
-                                          text: "In Drive, open Share › Copy link on a folder or file, then click Paste. Shared drives work too.",
+                                          text: "In Drive or Dropbox, open Share › Copy link on a folder or file, then click Paste. Shared drives work too.",
                                           warning: false)
                             }
                         }
@@ -112,7 +118,8 @@ struct DownloadSetupView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.readyToCheckDownload)
                     if !model.readyToCheckDownload {
-                        Text(model.parsedDownloadLink == nil ? "Paste a Drive link" : "Choose where it goes")
+                        Text(model.parsedDownloadLink == nil ? "Paste a Drive or Dropbox link"
+                             : model.downloadNeedsDropboxSignIn ? "Sign in to Dropbox first" : "Choose where it goes")
                             .font(.callout).foregroundStyle(.tertiary)
                     }
                 }
@@ -138,13 +145,49 @@ struct DownloadSetupView: View {
                 Toggle(isOn: $session.options.verify) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Check every file when it lands")
-                        Text("Compares each file's MD5 with Drive's. Takes a moment per file, and catches anything that arrived damaged.")
+                        Text("Compares each file's checksum with Drive's or Dropbox's. Takes a moment per file, and catches anything that arrived damaged.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
             .toggleStyle(.switch)
             .tint(Theme.accent)
+        }
+    }
+
+    /// A Dropbox link: download it (after a one-time Dropbox sign-in), or upload to it instead.
+    @ViewBuilder
+    private func dropboxPanel(_ url: String) -> some View {
+        let auth = model.dropboxAuth
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            PlacePanel(symbol: "shippingbox",
+                       title: fromClipboard ? "Dropbox link pasted from your clipboard" : "Dropbox link ready",
+                       path: URLComponents(string: url).map { ($0.host ?? "") + $0.path } ?? url,
+                       footnote: auth.account.map { "Read with \($0.email)'s Dropbox" } ?? "Beemr reads the folder when you continue",
+                       changeTitle: "Clear") { model.downloadLinkText = "" }
+            if !auth.isConfigured {
+                Text("This copy of Beemr isn't set up for Dropbox yet.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            } else if auth.account == nil {
+                HStack(spacing: Theme.Space.m) {
+                    Button(auth.isSigningIn ? "Waiting for Dropbox…" : "Sign in to Dropbox") { auth.signIn() }
+                        .buttonStyle(.glassProminent).tint(Theme.accent)
+                        .disabled(auth.isSigningIn)
+                    Text("Once. Your browser opens to approve Beemr, then come back here.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = auth.errorMessage {
+                    Text(error).font(.system(size: 12)).foregroundStyle(Theme.negative)
+                }
+            }
+            Button("Upload to this Dropbox folder instead") {
+                model.openDropbox(link: url)
+                model.downloadLinkText = ""
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -177,7 +220,7 @@ struct DownloadSetupView: View {
 
     private func pasteFromClipboard(force: Bool) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        guard force || model.downloadLinkText.isEmpty, DriveLink.parse(text) != nil else { return }
+        guard force || model.downloadLinkText.isEmpty, DownloadLink.parse(text) != nil else { return }
         model.downloadLinkText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         fromClipboard = true
     }
@@ -232,7 +275,8 @@ struct DownloadReviewView: View {
                 }
 
                 if !session.differing.isEmpty {
-                    NoteBanner(text: "\(session.differing.count) files here have the same name as in Drive but a different size. Drive's version replaces them.",
+                    let place = session.serviceName == "Dropbox" ? "Dropbox" : "Drive"
+                    NoteBanner(text: "\(session.differing.count) files here have the same name as in \(place) but a different size. \(place)'s version replaces them.",
                                symbol: "arrow.triangle.2.circlepath")
                 }
                 if session.notEnoughSpace, let free = session.freeSpace {

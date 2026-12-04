@@ -108,6 +108,17 @@ final class OffloadSession: Identifiable {
 
     /// Set when the card was pulled out before the copy finished.
     var removed = false
+    /// An earlier verified copy of this same card, if Beemr made one.
+    private(set) var previousCopy: CardHistory.Match?
+
+    /// Identifies the card itself. Formatting gives it a new ID.
+    var volumeID: String {
+        (try? card.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString) ?? "name:" + cardName
+    }
+
+    /// The whole card is copied and every file checked, including the backup
+    /// copy when backup is on. Only then is it safe to format.
+    var safeToFormat: Bool { phase == .finished && allVerified && !isPartial }
     var onEnd: ((OffloadSession) -> Void)?
 
     private var runner: Task<Void, Never>?
@@ -160,6 +171,7 @@ final class OffloadSession: Identifiable {
             files = result.files
             leftOutOnCard = result.skipped
             excluded = excluded.filter { p in result.files.contains { $0.relativePath == p } }
+            previousCopy = CardHistory.shared.match(volume: volumeID, files: result.files)
             phase = .ready
         }
     }
@@ -180,6 +192,35 @@ final class OffloadSession: Identifiable {
         return f.kind == .photo ? s.photosFolder : s.videosFolder
     }
 
+    struct SpaceNeed: Identifiable {
+        let drive: String
+        let need: Int64
+        let free: Int64?
+        var id: String { drive }
+        var fits: Bool { (free ?? 0) >= need }
+    }
+
+    /// Space needed on each destination drive for the current selection
+    /// (videos, photos and backup added up per drive), next to what's free.
+    var spaceNeeds: [SpaceNeed] {
+        let s = OffloadSettings.shared
+        let pick = selected
+        var need: [String: (URL, Int64)] = [:]
+        func add(_ folder: URL, _ bytes: Int64) {
+            let vol = (try? folder.resourceValues(forKeys: [.volumeURLKey]).volume)?.path ?? folder.path
+            need[vol] = (folder, (need[vol]?.1 ?? 0) + bytes)
+        }
+        for f in pick { if let d = primaryFolder(for: f) { add(d, f.size) } }
+        if s.backupOn, let b = s.backupFolder { add(b, pick.reduce(0) { $0 + $1.size }) }
+        return need.map { vol, pair in
+            let (folder, bytes) = pair
+            let exists = FileManager.default.fileExists(atPath: folder.path)
+            let name = (try? folder.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? URL(fileURLWithPath: vol).lastPathComponent
+            return SpaceNeed(drive: name, need: bytes, free: exists ? freeSpace(at: folder) : nil)
+        }
+        .sorted { $0.drive < $1.drive }
+    }
+
     /// The problem stopping a copy, in words, or nil when it can start.
     var blocker: String? {
         let s = OffloadSettings.shared
@@ -188,18 +229,9 @@ final class OffloadSession: Identifiable {
         if pick.contains(where: { $0.kind != .photo }) && s.videosFolder == nil { return "Choose where videos go." }
         if pick.contains(where: { $0.kind == .photo }) && s.photosFolder == nil { return "Choose where photos go." }
         if s.backupOn && s.backupFolder == nil { return "Choose the backup folder, or turn backup off." }
-        var need: [String: (URL, Int64)] = [:]
-        func add(_ folder: URL, _ bytes: Int64) {
-            let vol = (try? folder.resourceValues(forKeys: [.volumeURLKey]).volume)?.path ?? folder.path
-            need[vol] = (folder, (need[vol]?.1 ?? 0) + bytes)
-        }
-        for f in pick { if let d = primaryFolder(for: f) { add(d, f.size) } }
-        if s.backupOn, let b = s.backupFolder { add(b, pick.reduce(0) { $0 + $1.size }) }
-        for (_, (folder, bytes)) in need {
-            if !FileManager.default.fileExists(atPath: folder.path) { return "\(folder.lastPathComponent) isn't available. Is the drive plugged in?" }
-            if let free = freeSpace(at: folder), free < bytes {
-                return "Not enough space for \(folder.lastPathComponent): needs \(Fmt.bytes(bytes)), \(Fmt.bytes(free)) free."
-            }
+        for n in spaceNeeds {
+            if n.free == nil { return "\(n.drive) isn't available. Is the drive plugged in?" }
+            if !n.fits { return "Not enough space on \(n.drive): needs \(Fmt.bytes(n.need)), \(Fmt.bytes(n.free ?? 0)) free." }
         }
         if let b = s.backupFolder, s.backupOn,
            [s.videosFolder, s.photosFolder].contains(where: { $0?.standardizedFileURL == b.standardizedFileURL }) {
@@ -308,6 +340,9 @@ final class OffloadSession: Identifiable {
         finishedAt = Date()
         phase = Task.isCancelled ? .stopped : .finished
         writeReports()
+        if phase == .finished && allVerified {
+            CardHistory.shared.add(volume: volumeID, cardName: cardName, keys: entries.map { CardHistory.key($0.file) })
+        }
         if phase == .finished { announce() }
         onEnd?(self)
     }
@@ -331,9 +366,12 @@ final class OffloadSession: Identifiable {
         let failed = failedEntries.count
         NSSound(named: failed == 0 ? "Glass" : "Basso")?.play()
         let content = UNMutableNotificationContent()
-        if failed == 0 {
-            content.title = "Card copied and verified"
-            content.body = "All \(entries.count) files from \(cardName) match the card. Safe to eject."
+        if failed == 0 && safeToFormat {
+            content.title = "\(cardName) is safe to format"
+            content.body = "All \(entries.count) files match the card\(usedBackup ? ", on both drives" : "")."
+        } else if failed == 0 {
+            content.title = "Selected files copied and verified"
+            content.body = "\(entries.count) files from \(cardName) match the card. The rest of the card isn't copied."
         } else {
             content.title = "\(failed) files NOT copied from \(cardName)"
             content.body = "Don't format this card. Open Beemr and press Retry failed files."
@@ -393,6 +431,7 @@ final class OffloadSession: Identifiable {
         lines.append("Backup copy: \(usedBackup ? "yes" : "no")")
         lines.append("")
         lines.append("RESULT: \(failed == 0 && pendingCount == 0 ? "ALL \(entries.count) FILES VERIFIED" : "\(failed) FAILED, \(pendingCount) NOT STARTED. DO NOT FORMAT THIS CARD")")
+        lines.append(safeToFormat ? "SAFE TO FORMAT: the whole card is copied and verified." : "NOT SAFE TO FORMAT: \(isPartial ? "only part of the card was copied" : "not every file is verified").")
         lines.append("Verified (copied now): \(entries.count - alreadyThereCount - failed - pendingCount)")
         lines.append("Verified (already on the SSD, checksum matched): \(alreadyThereCount)")
         lines.append("Failed: \(failed)")
@@ -575,4 +614,53 @@ final class ByteCounter: @unchecked Sendable {
     private var total: Int64 = 0
     func add(_ n: Int64) { lock.lock(); total += n; lock.unlock() }
     var value: Int64 { lock.lock(); defer { lock.unlock() }; return total }
+}
+
+/// Cards Beemr has fully copied and verified before, so plugging the same card
+/// in again can say so. A card is known by its volume ID, which changes when
+/// it's formatted, and each file by its path on the card and size.
+@MainActor
+final class CardHistory {
+    static let shared = CardHistory()
+
+    struct Record: Codable {
+        let volume: String
+        let cardName: String
+        let date: Date
+        let keys: [String]
+    }
+
+    struct Match {
+        let date: Date
+        /// Files on the card now that were in an earlier verified copy.
+        let covered: Int
+        let total: Int
+        var all: Bool { covered == total }
+    }
+
+    private var records: [Record] = []
+    private let file = AppConfig.supportDirectory.appendingPathComponent("card-history.json")
+
+    private init() {
+        if let data = try? Data(contentsOf: file),
+           let saved = try? JSONDecoder().decode([Record].self, from: data) {
+            records = saved
+        }
+    }
+
+    nonisolated static func key(_ f: LocalFile) -> String { "\(f.relativePath)|\(f.size)" }
+
+    func match(volume: String, files: [LocalFile]) -> Match? {
+        let past = records.filter { $0.volume == volume }
+        guard let latest = past.map(\.date).max(), !files.isEmpty else { return nil }
+        let known = Set(past.flatMap(\.keys))
+        let covered = files.filter { known.contains(Self.key($0)) }.count
+        return covered == 0 ? nil : Match(date: latest, covered: covered, total: files.count)
+    }
+
+    func add(volume: String, cardName: String, keys: [String]) {
+        records.append(Record(volume: volume, cardName: cardName, date: Date(), keys: keys))
+        if records.count > 100 { records.removeFirst(records.count - 100) }
+        if let data = try? JSONEncoder().encode(records) { AppConfig.writePrivate(data, to: file) }
+    }
 }

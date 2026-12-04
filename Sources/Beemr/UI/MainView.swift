@@ -91,7 +91,7 @@ private struct Sidebar: View {
                     model.selection = .newUpload
                 }
                 .tourTarget(.uploadTile)
-                ActionTile(title: "Download", detail: "Drive to SSD", symbol: "arrow.down",
+                ActionTile(title: "Download", detail: "Drive or Dropbox to SSD", symbol: "arrow.down",
                            isOn: model.selection == .download) {
                     model.selection = .download
                 }
@@ -360,7 +360,7 @@ private struct JobRow: View {
     private var status: String {
         switch job.phase {
         case .uploading: "\(Int(job.progress * 100))% · \(Fmt.bytes(Int64(job.bytesPerSecond)))/s"
-        case .paused: "Paused · \(Int(job.progress * 100))%"
+        case .paused: job.resumeAt.map { "Daily limit · resumes \($0.formatted(date: .omitted, time: .shortened))" } ?? "Paused · \(Int(job.progress * 100))%"
         case .queued:
             job.startAt.map { "Starts \(Self.when($0)) · \(Fmt.bytes(job.totalBytes))" }
                 ?? "Queued \(model.position(of: job).map { "#\($0)" } ?? "") · \(Fmt.bytes(job.totalBytes))"
@@ -430,7 +430,8 @@ private struct OffloadRow: View {
         case .copying: "\(Int(session.progress * 100))% · \(Fmt.bytes(Int64(session.bytesPerSecond)))/s"
         case .stopped: "Stopped · \(session.pendingCount + session.failedEntries.count) not copied"
         case .finished where !session.allVerified: "\(session.failedEntries.count) NOT copied"
-        case .finished: session.ejected || session.removed ? "All verified · ejected" : "All verified · safe to eject"
+        case .finished: session.safeToFormat ? "Safe to format" + (session.ejected || session.removed ? " · ejected" : "")
+                                             : "Selected files safe · rest not copied"
         case .failed: "Couldn't read card"
         }
     }
@@ -538,7 +539,7 @@ private struct CreditFooter: View {
     var body: some View {
         HStack {
             Button { showing.toggle() } label: {
-                Text("\(Guide.version) · rigged by Luvai D.")
+                Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · rigged by Luvai D.")
                     .font(.meta)
                     .foregroundStyle(.tertiary)
             }
@@ -618,6 +619,21 @@ private struct AccountMenu: View {
                     }
                 }
                 .controlSize(.small)
+                Divider()
+                // Rarely needed: uploads to a folder a client shared on Dropbox.
+                Button {
+                    showing = false
+                    model.selection = .newUpload
+                    model.showingDropbox = true
+                } label: {
+                    Label(model.dropboxAuth.account.map { "Upload to a Dropbox folder (\($0.email))" } ?? "Upload to a client's Dropbox folder…",
+                          systemImage: "shippingbox")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.plain)
             }
             .padding(Theme.Space.l)
             .frame(width: 300)

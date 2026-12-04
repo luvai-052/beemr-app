@@ -65,13 +65,19 @@ You get real folders and files, exactly as they are in Drive. Big videos come do
 
 If a file says Google has limited downloads for today, it was downloaded a lot recently. Try it again tomorrow or ask whoever shared it to make a copy.
 
+### From a Dropbox link
+
+The same Download screen takes Dropbox links (`dropbox.com/scl/fo/…` for a folder, `…/scl/fi/…` for a file). Paste it, click **Sign in to Dropbox** the first time (your browser opens once to approve Beemr), choose where it goes and click **Check and continue**. Several files come down at once, each in one stream, and every file is checked against Dropbox's content hash. To send files *to* that folder instead, click **Upload to this Dropbox folder instead** under the link.
+
 ## Copying a camera card to your SSD
 
 1. Plug in the card, or click **Copy a card** in the sidebar. Beemr opens the copy screen.
 2. Choose **Whole card**, or **By folder** / **By day** to tick just the folders, days or clips you need.
 3. The first time, choose where **videos** and **photos** go. Beemr remembers them. Turn on **Also copy to a backup drive** for a second copy.
 4. Click **Copy**. Each card gets its own dated folder with the card's folders kept as they are.
-5. Wait for the green banner: **All N files verified against the card. Nothing missed.** Then click **Eject card**.
+5. Wait for the green **Safe to format** banner, then click **Eject card**. It only appears when the whole card is copied and every file verified (on the backup drive too, if that's on). A partial copy says **Selected files safe** instead: don't format that card.
+
+Plug in a card you've already copied and Beemr tells you when, and how many of its files were verified then. Before you start, the **Space** lines show what each drive needs and has free.
 
 How it makes sure nothing is missed:
 - Every picked file goes on a list first, and at the end each one is either verified or failed. The counts always add up to the list.
@@ -117,4 +123,8 @@ You can also remove Beemr's access any time at [myaccount.google.com/permissions
 
 ## Uploading to a client's Dropbox folder
 
-Only needed for the odd client who shares a Dropbox folder. On the Upload screen, under the **To** card, click **Sending to a client's Dropbox link?**, sign in to Dropbox once, paste the folder link and click **Find folder**. The folder has to be shared with your Dropbox email with **Can edit**. A file request link (`dropbox.com/request/…`) can't be used by apps. Setup details are in DROPBOX.md.
+Only needed for the odd client who shares a Dropbox folder. Open the account menu (top right) and click **Upload to a client's Dropbox folder…**, sign in to Dropbox once, paste the folder link and click **Find folder**. The folder has to be shared with your Dropbox email with **Can edit**. A file request link (`dropbox.com/request/…`) can't be used by apps. Setup details are in DROPBOX.md.
+
+## Google's daily upload limit
+
+Google lets each account upload about 750 GB a day. The **Ready to upload** screen shows how much Beemr has used in the last 24 hours and warns when an upload will go over. If Google says stop, Beemr pauses and carries on by itself when room frees up (the sidebar shows the time). Leave the Mac on.

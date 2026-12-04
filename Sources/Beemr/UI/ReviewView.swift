@@ -33,6 +33,7 @@ struct ReviewView: View {
                     }
                 }
 
+                if session.place == "Drive" { dailyLimit }
                 if !session.duplicates.isEmpty { duplicatesCard }
                 if !session.conflicts.isEmpty { conflictsCard }
 
@@ -109,6 +110,41 @@ struct ReviewView: View {
     }
 
     /// The next 1:00 AM from now.
+    /// Google's 750 GB a day: how much Beemr has used, and whether this upload fits.
+    private var dailyLimit: some View {
+        let email = model.auth.account?.email
+        let quota = DailyQuota.shared
+        let used = quota.used(email)
+        let queued = model.jobs.filter { $0.phase == .queued || $0.isActive }.reduce(Int64(0)) { $0 + max(0, $1.totalBytes - $1.sentBytes) }
+        let after = used + queued + session.totalBytes
+        let over = after > DailyQuota.limit
+        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("Google's daily upload limit", systemImage: "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Text("\(Fmt.bytes(used)) of 750 GB used in the last 24 hours")
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Track(fraction: min(1, Double(after) / Double(DailyQuota.limit)), color: over ? Theme.negative : Theme.accent, height: 4)
+            if over {
+                let room = quota.roomFor(after - used, account: email)
+                Text("This goes about \(Fmt.bytes(after - DailyQuota.limit)) over the limit. Beemr will pause when Google says stop and carry on by itself\(room.map { " around \($0.formatted(date: .abbreviated, time: .shortened))" } ?? " when room frees up"). Leave the Mac on.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.negative)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Fits. About \(Fmt.bytes(DailyQuota.limit - after)) left after this\(queued > 0 ? " and the uploads queued before it" : "").")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(Theme.Space.l)
+        .background(Theme.fill, in: .rect(cornerRadius: 12))
+        .help("Counts what Beemr uploaded to this Google account. Uploads from the Drive website or Drive for desktop count too, but Beemr can't see them.")
+    }
+
     static var nextOneAM: Date {
         let cal = Calendar.current
         return cal.nextDate(after: Date(), matching: DateComponents(hour: 1, minute: 0), matchingPolicy: .nextTime) ?? Date().addingTimeInterval(3600)

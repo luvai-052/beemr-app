@@ -157,13 +157,13 @@ struct ComposeView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                // Kept small on purpose: Dropbox is only for the odd client folder.
-                Button(model.destination?.isDropbox == true ? "Use Google Drive instead" : "Sending to a client's Dropbox link?") {
-                    if model.destination?.isDropbox == true { model.destination = nil; model.showingPicker = true }
-                    else { model.showingDropbox = true }
+                // Dropbox lives in the account menu; this only shows the way back.
+                if model.destination?.isDropbox == true {
+                    Button("Use Google Drive instead") { model.destination = nil; model.showingPicker = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.link)
-                .font(.system(size: 12))
             }
         }
     }

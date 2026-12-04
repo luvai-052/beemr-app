@@ -75,7 +75,7 @@ final class DownloadSession {
 
     private(set) var phase: Phase = .idle
     private(set) var items: [DownloadItem] = []
-    private(set) var link: DriveLink?
+    private(set) var link: DownloadLink?
     private(set) var folderName = ""
     /// The local folder the user picked. Files go into a folder named after the Drive folder inside it.
     private(set) var destination: URL?
@@ -97,7 +97,9 @@ final class DownloadSession {
     var onEnd: ((DownloadSession) -> Void)?
     private var reportedEnd = false
 
-    private let provider: GoogleDriveProvider
+    private let provider: any DownloadSource
+    /// "Google Drive" or "Dropbox".
+    var serviceName: String { provider.serviceName }
     private let throttle: ThrottleCounter
     private var runner: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
@@ -108,7 +110,7 @@ final class DownloadSession {
     private var windowBytes: Int64 = 0
     private var windowStart = Date()
 
-    init(provider: GoogleDriveProvider, throttle: ThrottleCounter) {
+    init(provider: any DownloadSource, throttle: ThrottleCounter) {
         self.provider = provider
         self.throttle = throttle
         NetworkWatch.shared.observe { [weak self] in
@@ -183,15 +185,16 @@ final class DownloadSession {
 
     // MARK: Step 1: read the Drive folder and compare with what's here
 
-    func prepare(link: DriveLink, into destination: URL) {
+    func prepare(link: DownloadLink, into destination: URL) {
         self.link = link
         self.destination = destination
         items = []
-        phase = .scanning("Opening the Drive link", nil)
+        phase = .scanning("Opening the \(provider.serviceName) link", nil)
         runner?.cancel()
+        let provider = self.provider
         runner = Task {
             do {
-                let meta = try await provider.metadata(of: link)
+                let meta = try await provider.open(link)
                 var entries: [RemoteEntry]
                 if meta.isFolder {
                     folderName = GoogleDriveProvider.safeName(meta.name)
@@ -337,8 +340,8 @@ final class DownloadSession {
 
     private static let splitAt: Int64 = 64 * 1024 * 1024
 
-    nonisolated private static func pieces(for size: Int64) -> [Piece] {
-        guard size >= splitAt else { return size > 0 ? [Piece(index: 0, range: 0...(size - 1))] : [] }
+    nonisolated private static func pieces(for size: Int64, split: Bool) -> [Piece] {
+        guard split, size >= splitAt else { return size > 0 ? [Piece(index: 0, range: 0...(size - 1))] : [] }
         let count: Int64 = size >= 2 * 1024 * 1024 * 1024 ? 8 : 4
         let length = (size + count - 1) / count
         return (0..<count).map { i in
@@ -372,7 +375,7 @@ final class DownloadSession {
                 remaining[item.id] = 1
                 continue
             }
-            let all = Self.pieces(for: item.size)
+            let all = Self.pieces(for: item.size, split: provider.splitsBigFiles)
             let done = await DownloadResume.shared.done(for: item.entry, partURL: Self.partURL(item.localURL))
             let todo = all.filter { !done.contains($0.index) }
             item.received = all.filter { done.contains($0.index) }.reduce(0) { $0 + Int64($1.range.count) }
@@ -493,7 +496,7 @@ final class DownloadSession {
                                     case .success(let ok):
                                         item.verified = ok
                                         item.received = item.size
-                                        item.status = ok == false ? .failed("Checksum didn't match Drive's. Retry to download it again.") : .done
+                                        item.status = ok == false ? .failed("Checksum didn't match the original. Retry to download it again.") : .done
                                     case .failure(let error):
                                         item.status = .failed(Self.describe(error))
                                     }
@@ -546,8 +549,8 @@ final class DownloadSession {
         let part = partURL(url)
         do {
             var verified: Bool?
-            if verify, let expected = entry.md5 {
-                verified = try md5(of: part) == expected
+            if verify, let expected = entry.md5 ?? entry.dropboxHash {
+                verified = try (entry.md5 != nil ? md5(of: part) : dropboxHash(of: part)) == expected
                 if verified == false {
                     try? FileManager.default.removeItem(at: part)
                     await DownloadResume.shared.forget(entry)
@@ -567,6 +570,14 @@ final class DownloadSession {
         } catch {
             return .failure(error)
         }
+    }
+
+    nonisolated private static func dropboxHash(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let hasher = DropboxContentHasher()
+        while let data = try handle.read(upToCount: 8 * 1024 * 1024), !data.isEmpty { hasher.update(data) }
+        return hasher.finalize()
     }
 
     nonisolated private static func md5(of url: URL) throws -> String {
@@ -677,7 +688,9 @@ actor DownloadResume {
         }
     }
 
-    private static func key(_ e: RemoteEntry) -> String { "\(e.id)|\(e.size)|\(e.md5 ?? "")" }
+    private static func key(_ e: RemoteEntry) -> String {
+        "\(e.sharedLink.map { $0 + "|" } ?? "")\(e.id)|\(e.size)|\(e.md5 ?? e.dropboxHash ?? "")"
+    }
 
     /// Pieces already written, but only if the partial file is still there.
     func done(for e: RemoteEntry, partURL: URL) -> Set<Int> {

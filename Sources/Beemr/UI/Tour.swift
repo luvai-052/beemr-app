@@ -46,7 +46,7 @@ final class Tour {
              text: "For example a folder on your editing SSD. Big videos come down in several pieces at once.",
              selection: .download),
         Step(target: .cardTile, title: "Copy a card",
-             text: "Plug in a camera card to copy it to your SSD, all of it or just some days or clips. Every file is checked against the card, and it tells you loudly if anything didn't copy.",
+             text: "Plug in a camera card to copy it to your SSD, all of it or just some days or clips. Every file is checked against the card, and it only says Safe to format once the whole card is verified.",
              selection: .cards),
         Step(target: .statsTile, title: "Your stats",
              text: "Time saved, speeds and every past transfer. Camera cards: just plug one in and Beemr offers to copy it to your SSD.",

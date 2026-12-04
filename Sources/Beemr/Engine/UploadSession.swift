@@ -92,6 +92,10 @@ final class UploadSession {
     var onEnd: ((UploadSession) -> Void)?
     /// When set, the job waits in the queue until this time.
     var startAt: Date?
+    /// Set when Google's daily upload limit paused the job: it resumes by itself then.
+    var resumeAt: Date?
+    /// The Google account uploads count against, for the daily limit.
+    var account: String?
     private var reportedEnd = false
 
     var options = ScanOptions()
@@ -310,6 +314,7 @@ final class UploadSession {
 
     func start() {
         guard let tree, let destination else { return }
+        resumeAt = nil
         if startedAt == nil { startedAt = Date() }
         finishedAt = nil
         phase = .uploading
@@ -337,6 +342,7 @@ final class UploadSession {
     }
 
     func resume() {
+        resumeAt = nil
         if case .paused = phase { start() }
     }
 
@@ -429,7 +435,12 @@ final class UploadSession {
         refreshLive()
 
         for item in items where item.status == .uploading { item.status = .queued }
-        if let fatal {
+        if case .dailyLimitReached = fatal {
+            let at = DailyQuota.shared.retryTime(account: account)
+            resumeAt = at
+            phase = .paused("Google's daily upload limit (750 GB a day) was reached. Beemr carries on by itself around \(at.formatted(date: .omitted, time: .shortened)). Leave the Mac on.")
+            holdSleep(false)
+        } else if let fatal {
             phase = .paused(fatal.localizedDescription)
             holdSleep(false)
         } else if case .paused = phase {
@@ -454,7 +465,9 @@ final class UploadSession {
                 onResumeToken: { t in Task { await ResumeStore.shared.save(t, for: key) } },
                 onProgress: { sent in Task { @MainActor in if item.status == .uploading { item.sent = sent } } })
             await ResumeStore.shared.remove(key)
+            let countsForQuota = provider is GoogleDriveProvider
             await MainActor.run {
+                if countsForQuota { DailyQuota.shared.record(file.size, account: AppModel.shared.auth.account?.email) }
                 item.sent = file.size
                 item.verified = result.verified
                 item.remoteURL = result.item.webURL

@@ -11,6 +11,10 @@ struct RemoteEntry: Sendable, Hashable {
     let md5: String?
     let modified: Date?
     let resourceKey: String?
+    /// Dropbox's content hash, used to check a file from Dropbox instead of an MD5.
+    var dropboxHash: String? = nil
+    /// The Dropbox shared link the file is read through; `id` is its path inside the link.
+    var sharedLink: String? = nil
 
     var relativePath: String { relativeDir.isEmpty ? name : relativeDir + "/" + name }
     var isGoogleDoc: Bool { mimeType.hasPrefix("application/vnd.google-apps.") }
@@ -263,7 +267,7 @@ extension GoogleDriveProvider {
 
 /// Streams one HTTP response straight to disk at the right offset, so even a
 /// 40 GB file never sits in memory.
-private final class RangeWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class RangeWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let fd: Int32
     private(set) var offset: Int64
     private let onBytes: @Sendable (Int64) -> Void

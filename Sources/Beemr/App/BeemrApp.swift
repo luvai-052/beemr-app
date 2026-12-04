@@ -130,6 +130,15 @@ final class AppModel {
     }
     var showingPicker = false
     var showingDropbox = false
+    /// The Dropbox folder link being set up, filled from a paste anywhere in Beemr.
+    var dropboxLinkText = ""
+
+    /// Opens the Dropbox folder sheet on the Upload screen with this link filled in.
+    func openDropbox(link: String) {
+        dropboxLinkText = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        selection = .newUpload
+        showingDropbox = true
+    }
 
     private static let destinationKey = "lastDestination"
     private static let downloadDestinationKey = "lastDownloadDestination"
@@ -168,16 +177,21 @@ final class AppModel {
         return s
     }
 
-    private func makeDownloadSession() -> DownloadSession? {
-        guard let provider else { return nil }
-        let s = DownloadSession(provider: provider, throttle: throttle)
+    private func makeDownloadSession(from source: (any DownloadSource)? = nil) -> DownloadSession? {
+        guard let source = source ?? provider else { return nil }
+        let s = DownloadSession(provider: source, throttle: throttle)
         s.onEnd = { [weak self] finished in self?.stats.record(finished) }
         return s
     }
 
     // MARK: Download
 
-    var parsedDownloadLink: DriveLink? { DriveLink.parse(downloadLinkText) }
+    var parsedDownloadLink: DownloadLink? { DownloadLink.parse(downloadLinkText) }
+
+    /// A Dropbox link needs a Dropbox sign-in before it can be read.
+    var downloadNeedsDropboxSignIn: Bool {
+        parsedDownloadLink?.isDropbox == true && (dropbox == nil || dropboxAuth.account == nil)
+    }
 
     var canEditDownload: Bool {
         guard let d = downloadDraft, auth.account != nil else { return false }
@@ -187,7 +201,9 @@ final class AppModel {
         }
     }
 
-    var readyToCheckDownload: Bool { parsedDownloadLink != nil && downloadDestination != nil && canEditDownload }
+    var readyToCheckDownload: Bool {
+        parsedDownloadLink != nil && !downloadNeedsDropboxSignIn && downloadDestination != nil && canEditDownload
+    }
 
     func chooseDownloadDestination() {
         let panel = NSOpenPanel()
@@ -196,14 +212,19 @@ final class AppModel {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Download here"
-        panel.message = "Choose where the Drive folder goes, for example your editing SSD."
+        panel.message = "Choose where the folder goes, for example your editing SSD."
         if let downloadDestination { panel.directoryURL = downloadDestination }
         if panel.runModal() == .OK, let url = panel.url { downloadDestination = url }
     }
 
     func checkDownload() {
-        guard let link = parsedDownloadLink, let dest = downloadDestination, let d = downloadDraft else { return }
-        d.prepare(link: link, into: dest)
+        guard let link = parsedDownloadLink, let dest = downloadDestination, downloadDraft != nil else { return }
+        // The draft reads from the service the link belongs to.
+        let wanted = link.isDropbox ? "Dropbox" : provider?.serviceName
+        if downloadDraft?.serviceName != wanted {
+            downloadDraft = makeDownloadSession(from: link.isDropbox ? dropbox : nil)
+        }
+        downloadDraft?.prepare(link: link, into: dest)
     }
 
     func cancelDownloadCheck() {
@@ -305,6 +326,7 @@ final class AppModel {
     func enqueueDraft(at startAt: Date? = nil) {
         guard let draft, draft.phase == .review else { return }
         draft.startAt = startAt
+        draft.account = auth.account?.email
         draft.enqueue()
         jobs.append(draft)
         selection = .job(draft.id)
@@ -334,10 +356,14 @@ final class AppModel {
     /// Runs every second: starts a scheduled job when its time comes, and keeps
     /// the Mac from idling to sleep while one is waiting.
     func tickSchedule() {
-        let waiting = !scheduledJobs.isEmpty
+        // A job paused by Google's daily limit carries on by itself when room frees up.
+        for job in jobs where job.resumeAt.map({ $0 <= Date() }) ?? false {
+            job.resume()
+        }
+        let waiting = !scheduledJobs.isEmpty || jobs.contains { $0.resumeAt != nil }
         if waiting, scheduleActivity == nil {
             scheduleActivity = ProcessInfo.processInfo.beginActivity(
-                options: [.idleSystemSleepDisabled], reason: "Waiting to start a scheduled upload")
+                options: [.idleSystemSleepDisabled], reason: "Waiting to start or resume an upload")
         } else if !waiting, let a = scheduleActivity {
             ProcessInfo.processInfo.endActivity(a)
             scheduleActivity = nil

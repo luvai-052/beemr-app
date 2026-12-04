@@ -6,7 +6,7 @@ A native macOS app for getting a shoot's photos and footage off an external SSD 
 - Beemr finds files already in that Drive folder (same name and size, confirmed by MD5 checksum) and asks whether to skip them.
 - It uploads several files at once, shows each parallel upload as a lane, and verifies every file's checksum after upload.
 - Pause, quit, sleep, lose Wi‑Fi or unplug the SSD: uploading the same folder again continues from the last confirmed byte.
-- **Download mode** for editors: paste a Drive folder link and get the whole folder as real files (no zip chunks). Several files at once, big files split into 4 to 8 ranged pieces over separate connections, resume, skip files already there, MD5 check on every file, Google Docs saved as Office files.
+- **Download mode** for editors: paste a Drive or Dropbox folder link and get the whole folder as real files (no zip chunks). Several files at once, big files split into 4 to 8 ranged pieces over separate connections, resume, skip files already there, MD5 check on every file, Google Docs saved as Office files.
 - **Card copy**: plug in a camera card and copy its videos and photos to your SSD folders in one click, each copy MD5-checked against the card. Nothing on the card is deleted.
 - **Start later**: schedule an upload, for example tonight at 1 AM.
 - **How it works**: a short visual guide inside the app, updated every release (see [RELEASING.md](RELEASING.md)).
