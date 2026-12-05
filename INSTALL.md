@@ -44,6 +44,7 @@ Your sign-in is stored in your Mac's Keychain, so you won't do this again. If ma
 2. Drag the folder you want into Beemr (or click **Choose a folder to upload**). Subfolders come along.
 3. Click **Choose where it goes in Drive** and pick a folder (My Drive or a shared drive).
 4. Optional: turn on **Leave out camera proxy files** to skip GoPro, DJI, Sony and Canon proxies, thumbnails and XML sidecars.
+5. If any file names have symbols that can fail on Dropbox or break on Windows (like `:` `?` `*` or a space at the end), Beemr warns you before you start and, unless you turn it off, uploads them with the symbols swapped for `-`.
 5. Click **Check and continue**. Beemr looks for files that are already in that Drive folder and asks whether to skip them.
 6. Click **Start upload**. Each file gets a checksum check (**MD5 ✓**) once it lands, so you know it arrived intact.
 
@@ -73,10 +74,10 @@ The same Download screen takes Dropbox links (`dropbox.com/scl/fo/…` for a fol
 
 1. Plug in the card, or click **Copy a card** in the sidebar. Beemr opens the copy screen.
 2. Choose **Whole card**, or **By folder** / **By day** to tick just the folders, days or clips you need.
-   **Camera media only** is on by default: Beemr copies every video, photo and audio file wherever it is on the card (Sony CLIP and DCIM, AVCHD, Canon, RED .RDM folders and the rest), plus any file over 50 MB it doesn't recognise. It leaves out the card's database files, thumbnails and clip XMLs, and lists every one of them (click **card database and XML files left out**). Turn it off to copy the whole card.
+   **Camera media only** is on by default: Beemr copies every video, photo and audio file wherever it is on the card (Sony CLIP and DCIM, AVCHD, Canon, RED .RDM folders and the rest), plus any file over 50 MB it doesn't recognise. It leaves out proxies, thumbnails, clip XMLs and the card's database files, and lists every one of them (click **files left out**). Turn it off to copy the whole card.
 3. The first time, choose where **videos** and **photos** go. Beemr remembers them. Turn on **Also copy to a backup drive** for a second copy.
-4. Click **Copy**. Each card gets its own dated folder with the card's folders kept as they are.
-5. Wait for the green **Safe to format** banner, then click **Eject card**. It only appears when the whole card is copied and every file verified (on the backup drive too, if that's on). A partial copy says **Selected files safe** instead: don't format that card.
+4. Click **Copy**. Clips and photos go straight into your folders (no PRIVATE/M4ROOT or DCIM/100MSDCF folders). If videos and photos point at the same folder, Beemr makes a **Videos** and a **Photos** folder inside it so they never mix; the backup drive always gets both. A file with the same name is never overwritten: the card's copy is saved beside it.
+5. Wait for the green **Safe to format** banner, then click **Eject card**. It only appears when the whole card is copied and every file verified (on the backup drive too, if that's on). A partial copy says **Copy successful** instead: don't format that card yet. Files that were already in the folder are counted separately (**Already there**), and you can see which ones.
 
 Plug in a card you've already copied and Beemr tells you when, and how many of its files were verified then. Before you start, the **Space** lines show what each drive needs and has free.
 
@@ -85,17 +86,19 @@ How it makes sure nothing is missed:
 - Each file is read back from the SSD and its checksum compared with the card. Only a match counts.
 - If anything fails you get a red banner, a sound and a notification. **Retry failed files** copies only those. Don't format the card until it's green.
 - Nothing on the card is ever changed or deleted, and a different file already on the SSD is never overwritten (the card's copy is saved beside it).
-- A report (`Beemr copy report ….txt`) listing every file, its checksum and where it went is saved in the dated folder.
+- Every file, its checksum and where it went is kept in **Copy history** inside Beemr (Cards screen), not on the SSD.
 
 A copy of part of a card ends with **Copy successful**: every selected file is verified, but don't format the card until the whole card is copied.
+
+Time left is honest: it counts the checking as well as the copying, and is based on the real average speed so far, so it settles down instead of jumping around. Uploads and downloads use the same steady estimate.
 
 Copying is pipelined (the card is read while the last chunk is written to every drive at once), and each copy is read back from the drive itself, not from memory. A file that fails is retried once automatically before Beemr warns you.
 
 Stopped, crashed or pulled the card? Plug it back in and press **Copy**: files already verified are skipped, so it picks up where it left off. The same goes for a card you copied yesterday.
 
-Each copy also gets a **Media Hash List** (`Beemr_<date>.mhl`) in its dated folder, the standard format OffShoot, ShotPut and Silverstack read. To re-check a copy later without the card, go to **Copy a card › Verify a copy** and pick the dated folder. Every file is read and compared with its checksum.
+Each copy also gets a small **Media Hash List** (`Beemr <card> <date>.mhl`) in the folder it copied to, the standard format OffShoot, ShotPut and Silverstack read. To re-check a copy later without the card, go to **Copy a card › Verify a copy** and pick that folder. Every file is read and compared with its checksum.
 
-Every copy writes a plain text log (plan, each file with its checksum, the result and the eject) to `~/Library/Logs/Beemr/Card copies`. Logs are kept 15 days. Open them with **Open log** after a copy, or **Settings › Cards › Open copy logs**.
+**Copy history** on the Cards screen lists every copy and verify from the last 15 days. Click one to read its log: the plan, each file with its checksum, the result and the eject. **View log** after a copy opens the same thing.
 
 No card reader prompt? Use **File › Copy a Card to SSD…** (⇧⌘O), or turn it back on in **Settings › Cards**.
 

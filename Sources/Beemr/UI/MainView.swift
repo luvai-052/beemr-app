@@ -706,7 +706,7 @@ struct MenuBarStatus: View {
                 HStack {
                     Text("\(Fmt.bytes(job.sentBytes)) of \(Fmt.bytes(job.totalBytes))")
                     Spacer()
-                    Text(job.phase == .uploading ? timecode(job.eta) : "Paused")
+                    Text(job.phase == .uploading ? timeLeft(job.eta) : "Paused")
                 }
                 .font(.meta)
                 .foregroundStyle(.secondary)

@@ -68,6 +68,10 @@ final class UploadSession {
 
     private(set) var phase: Phase = .idle
     private(set) var items: [UploadItem] = []
+    /// Upload odd file names with the symbols swapped for "-" (see FileNames).
+    var fixNames = true
+    /// Included files whose names may cause trouble on Dropbox or Windows.
+    var oddNames: [UploadItem] { items.filter { $0.include && FileNames.problem($0.file.name) != nil } }
     private(set) var source: URL?
     private(set) var destination: Destination?
     private(set) var topFolderID: String?
@@ -175,8 +179,9 @@ final class UploadSession {
     var active: [UploadItem] { live.active }
     var progress: Double { totalBytes == 0 ? 0 : Double(sentBytes) / Double(totalBytes) }
     var eta: Double {
-        guard bytesPerSecond > 1 else { return .infinity }
-        return Double(totalBytes - sentBytes) / bytesPerSecond
+        let rate = honestRate(done: sentBytes, since: startedAt, recent: bytesPerSecond)
+        guard rate > 1 else { return .infinity }
+        return Double(totalBytes - sentBytes) / rate
     }
 
     var title: String { source?.lastPathComponent ?? "New upload" }
@@ -251,7 +256,8 @@ final class UploadSession {
         var toHash: [(UploadItem, RemoteItem)] = []
         for item in items {
             let siblings = await tree.existing(in: item.file.relativeDir)
-            guard let remote = siblings.first(where: { !$0.isFolder && $0.name == item.file.name }) else { continue }
+            let name = fixNames ? FileNames.clean(item.file.name) : item.file.name
+            guard let remote = siblings.first(where: { !$0.isFolder && $0.name == name }) else { continue }
             if remote.size == item.file.size {
                 if remote.md5 != nil { toHash.append((item, remote)) } else { item.match = .duplicate(remote: remote, checksum: false) }
             } else {
@@ -410,8 +416,9 @@ final class UploadSession {
                     peakParallel = max(peakParallel, running)
                     let chunk = AdaptiveConcurrency.chunkSize(throughput: bytesPerSecond, lanes: limit)
                     let file = item.file
+                    let name = fixNames ? FileNames.clean(file.name) : file.name
                     group.addTask { [provider] in
-                        let err = await Self.uploadOne(item: item, file: file, lane: lane, chunk: chunk, tree: tree, destKey: destKey, provider: provider)
+                        let err = await Self.uploadOne(item: item, file: file, name: name, lane: lane, chunk: chunk, tree: tree, destKey: destKey, provider: provider)
                         return .finished(lane: lane, wasBig: takeBig, fatal: err)
                     }
                 }
@@ -452,7 +459,7 @@ final class UploadSession {
 
     /// Uploads one file. Returns an error only when the whole run must stop.
     nonisolated private static func uploadOne(
-        item: UploadItem, file: LocalFile, lane: Int, chunk: Int, tree: RemoteTree, destKey: String, provider: CloudProvider
+        item: UploadItem, file: LocalFile, name: String, lane: Int, chunk: Int, tree: RemoteTree, destKey: String, provider: CloudProvider
     ) async -> ProviderError? {
         let key = ResumeStore.key(destination: destKey, file: file)
         await MainActor.run { item.status = .uploading; item.sent = 0; item.lane = lane }
@@ -460,7 +467,7 @@ final class UploadSession {
             let parent = try await tree.folderID(for: file.relativeDir)
             let token = await ResumeStore.shared.token(for: key)
             let result = try await provider.upload(
-                file: file.url, size: file.size, name: file.name, parentID: parent,
+                file: file.url, size: file.size, name: name, parentID: parent,
                 resumeToken: token, chunkSize: chunk, lane: lane,
                 onResumeToken: { t in Task { await ResumeStore.shared.save(t, for: key) } },
                 onProgress: { sent in Task { @MainActor in if item.status == .uploading { item.sent = sent } } })

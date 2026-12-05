@@ -50,8 +50,9 @@ struct TransferView: View {
                 if !isFinished && !isQueued {
                     VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                         Text("Time left").font(.system(size: 13)).foregroundStyle(.secondary)
-                        Text(session.phase == .uploading ? timecode(session.eta) : "--:--:--")
-                            .font(.system(size: 28, weight: .regular, design: .monospaced))
+                        Text(session.phase == .uploading ? shortTimeLeft(session.eta) : "Paused")
+                            .font(.system(size: 28, weight: .regular))
+                            .contentTransition(.numericText())
                     }
                 }
             }

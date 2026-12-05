@@ -114,7 +114,6 @@ final class OffloadSession: Identifiable {
     private(set) var ejected = false
     private(set) var startedAt: Date?
     private(set) var finishedAt: Date?
-    private(set) var reportURLs: [URL] = []
     private(set) var usedBackup = false
 
     /// Set when the card was pulled out before the copy finished.
@@ -136,6 +135,8 @@ final class OffloadSession: Identifiable {
     private var activity: NSObjectProtocol?
     private var counters: [String: ByteCounter] = [:]
     private var settledBytes: Int64 = 0
+    private var settledAtRunStart: Int64 = 0
+    private var runStartedAt: Date?
 
     init(card: URL) {
         self.card = card
@@ -153,6 +154,19 @@ final class OffloadSession: Identifiable {
     var isActive: Bool { phase == .copying }
     var progress: Double { manifestBytes > 0 ? Double(copiedBytes) / Double(manifestBytes) : 0 }
 
+    /// Time left, counting the check as well as the copy. Measured on files
+    /// that are fully copied AND verified since this run started, so the
+    /// read-back time is included; a file still copying counts half.
+    var eta: Double {
+        guard let start = runStartedAt, phase == .copying else { return .infinity }
+        let inFlight = copiedBytes - settledBytes
+        let done = Double(settledBytes - settledAtRunStart) + Double(inFlight) * 0.5
+        let elapsed = Date().timeIntervalSince(start)
+        guard elapsed > 20, done > 0 else { return .infinity }
+        let left = Double(manifestBytes - settledBytes) - Double(inFlight) * 0.5
+        return max(0, left) / (done / elapsed)
+    }
+
     var verifiedCount: Int { entries.filter { $0.status.isOK }.count }
     var alreadyThereCount: Int { entries.filter { $0.status == .alreadyThere }.count }
     var failedEntries: [Entry] { entries.filter { $0.status.isFailed } }
@@ -160,19 +174,35 @@ final class OffloadSession: Identifiable {
     /// True only when every file in the manifest is verified.
     var allVerified: Bool { !entries.isEmpty && verifiedCount == entries.count }
 
-    /// "2026-12-04 SONY A7IV", the folder made inside each destination.
-    var subfolderName: String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        let safe = cardName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        return "\(f.string(from: insertedAt)) \(safe)"
+    /// Where a card file lands inside the chosen folder. Camera wrapper
+    /// folders are dropped so clips and photos sit straight in the folder:
+    /// PRIVATE/M4ROOT/CLIP/C0001.MP4 -> C0001.MP4, DCIM/100MSDCF/DSC1.ARW ->
+    /// DSC1.ARW, Sony proxies -> Proxies/. Structures editors need whole
+    /// (RED .RDM, AVCHD, Canon/Panasonic CONTENTS) and any other folder keep
+    /// their path.
+    nonisolated static func landingPath(_ rel: String) -> String {
+        let parts = rel.split(separator: "/").map(String.init)
+        let up = parts.map { $0.uppercased() }
+        if up.count == 4, up[0] == "PRIVATE", up[1] == "M4ROOT", up[2] == "CLIP" { return parts[3] }
+        if up.count == 4, up[0] == "PRIVATE", up[1] == "M4ROOT", up[2] == "SUB" { return "Proxies/" + parts[3] }
+        if up.count == 3, up[0] == "XDROOT", up[1] == "CLIP" { return parts[2] }
+        if up.count == 3, up[0] == "DCIM" { return parts[2] }
+        return rel
+    }
+
+    /// Can this be ejected? Only a removable card or drive, not a folder or the Mac's own disk.
+    var canEject: Bool {
+        let r = try? card.resourceValues(forKeys: [.volumeURLKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey])
+        guard let vol = r?.volume, vol.standardizedFileURL.path == card.standardizedFileURL.path, vol.path != "/" else { return false }
+        return r?.volumeIsEjectable == true || r?.volumeIsRemovable == true || r?.volumeIsInternal == false
     }
 
     func scan() {
         phase = .scanning
         let card = card
         var options = ScanOptions()
-        options.skipCameraProxies = OffloadSettings.shared.skipProxies
+        // One switch on cards: media only also leaves out proxies, and lists them.
+        options.skipCameraProxies = false
         options.cameraMediaOnly = OffloadSettings.shared.mediaOnly
         options.openPackages = true
         Task {
@@ -203,9 +233,21 @@ final class OffloadSession: Identifiable {
 
     // MARK: Before copying
 
+    private func isPhoto(_ f: LocalFile) -> Bool { f.kind == .photo || photoSidecars.contains(f.relativePath) }
+
+    /// Videos and photos never mix: when both go to the same folder, or to
+    /// the backup folder, they get a Videos and a Photos folder inside it.
     private func primaryFolder(for f: LocalFile) -> URL? {
         let s = OffloadSettings.shared
-        return f.kind == .photo || photoSidecars.contains(f.relativePath) ? s.photosFolder : s.videosFolder
+        guard let base = isPhoto(f) ? s.photosFolder : s.videosFolder else { return nil }
+        if let v = s.videosFolder, let p = s.photosFolder, v.standardizedFileURL == p.standardizedFileURL {
+            return base.appendingPathComponent(isPhoto(f) ? "Photos" : "Videos", isDirectory: true)
+        }
+        return base
+    }
+
+    private func backupFolder(for f: LocalFile) -> URL? {
+        OffloadSettings.shared.backupFolder?.appendingPathComponent(isPhoto(f) ? "Photos" : "Videos", isDirectory: true)
     }
 
     struct SpaceNeed: Identifiable {
@@ -227,7 +269,7 @@ final class OffloadSession: Identifiable {
             need[vol] = (folder, (need[vol]?.1 ?? 0) + bytes)
         }
         for f in pick { if let d = primaryFolder(for: f) { add(d, f.size) } }
-        if s.backupOn, let b = s.backupFolder { add(b, pick.reduce(0) { $0 + $1.size }) }
+        if s.backupOn { for f in pick { if let b = backupFolder(for: f) { add(b, f.size) } } }
         return need.map { vol, pair in
             let (folder, bytes) = pair
             let name = DiskSpace.volumeName(of: folder) ?? URL(fileURLWithPath: vol).lastPathComponent
@@ -261,7 +303,6 @@ final class OffloadSession: Identifiable {
     func start(retryFailed: Bool = false) {
         guard phase == .ready || phase == .stopped || phase == .finished else { return }
         let s = OffloadSettings.shared
-        let sub = subfolderName
 
         if retryFailed || (phase == .stopped && !entries.isEmpty) {
             for i in entries.indices where !entries[i].status.isOK {
@@ -273,18 +314,19 @@ final class OffloadSession: Identifiable {
         } else {
             guard blocker == nil else { return }
             usedBackup = s.backupOn && s.backupFolder != nil
-            // Keep the card's own folder layout under one dated folder: no name
-            // clashes, and camera folder structures (Sony M4ROOT, Canon CLIPS) stay intact.
+            // Files go straight into the chosen folders (camera wrapper folders
+            // dropped). Two files from this card that would land on the same
+            // name keep their card folder instead, so lanes never collide.
+            var taken = Set<String>()
             entries = selected.map { f in
+                var land = Self.landingPath(f.relativePath)
+                if taken.contains(land.lowercased()) { land = f.relativePath }
+                taken.insert(land.lowercased())
                 var targets: [URL] = []
-                if let base = primaryFolder(for: f) {
-                    targets.append(base.appendingPathComponent(sub, isDirectory: true).appendingPathComponent(f.relativePath))
-                }
-                if usedBackup, let b = s.backupFolder {
-                    targets.append(b.appendingPathComponent(sub, isDirectory: true).appendingPathComponent(f.relativePath))
-                }
+                if let base = primaryFolder(for: f) { targets.append(base.appendingPathComponent(land)) }
+                if usedBackup, let b = backupFolder(for: f) { targets.append(b.appendingPathComponent(land)) }
                 var bases = [primaryFolder(for: f)].compactMap { $0 }
-                if usedBackup, let b = s.backupFolder { bases.append(b) }
+                if usedBackup, let b = backupFolder(for: f) { bases.append(b) }
                 // Already copied and verified from this card before (a stopped
                 // copy, or the card plugged in again): don't copy it twice.
                 if let earlier = CardHistory.shared.earlierCopy(volume: volumeID, file: f, bases: bases) {
@@ -302,6 +344,8 @@ final class OffloadSession: Identifiable {
         manifestBytes = entries.reduce(0) { $0 + $1.file.size }
         settledBytes = entries.filter { $0.status.isOK }.reduce(0) { $0 + $1.file.size }
         copiedBytes = settledBytes
+        settledAtRunStart = settledBytes
+        runStartedAt = Date()
         phase = .copying
         startedAt = startedAt ?? Date()
         finishedAt = nil
@@ -434,32 +478,47 @@ final class OffloadSession: Identifiable {
         if failed > 0 { NSApp.requestUserAttention(.criticalRequest) }
     }
 
+    /// Ejects the card. macOS often says "busy" for a moment after a copy
+    /// (Spotlight or Finder still looking at it), so it waits and tries again,
+    /// then asks diskutil.
     func eject() {
-        do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: card)
-            ejected = true
-            log?.write("EJECTED: \(cardName)")
-        } catch {
-            log?.write("EJECT FAILED: \(error.localizedDescription)")
-            ejectError = "Couldn't eject: \(error.localizedDescription). Close anything using the card and try again."
+        guard canEject, !ejecting else { return }
+        ejecting = true
+        ejectError = nil
+        let card = card
+        Task {
+            let ok = await Task.detached { () -> Bool in
+                for attempt in 0..<3 {
+                    if (try? NSWorkspace.shared.unmountAndEjectDevice(at: card)) != nil { return true }
+                    Thread.sleep(forTimeInterval: Double(attempt + 1))
+                }
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
+                p.arguments = ["eject", card.path]
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { return false }
+                p.waitUntilExit()
+                return p.terminationStatus == 0
+            }.value
+            ejecting = false
+            if ok {
+                ejected = true
+                log?.write("EJECTED: \(cardName)")
+            } else {
+                log?.write("EJECT FAILED")
+                ejectError = "macOS says the card is still in use, maybe by Finder, Photos or another app. Close it and press Eject again. Your copy is safe either way."
+            }
         }
     }
     var ejectError: String?
+    private(set) var ejecting = false
 
+    /// Shows the copied files themselves, selected, in Finder.
     func showInFinder() {
-        let s = OffloadSettings.shared
-        var urls = [s.videosFolder, s.photosFolder].compactMap { $0?.appendingPathComponent(subfolderName, isDirectory: true) }
-        if usedBackup, let b = s.backupFolder { urls.append(b.appendingPathComponent(subfolderName, isDirectory: true)) }
-        let existing = Array(Set(urls.filter { FileManager.default.fileExists(atPath: $0.path) }))
-        if !existing.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(existing) }
-    }
-
-    func openLog() {
-        if let log { NSWorkspace.shared.open(log.url) } else { CopyLog.openFolder() }
-    }
-
-    func openReport() {
-        if let r = reportURLs.first { NSWorkspace.shared.open(r) }
+        let urls = entries.filter { $0.status.isOK }.compactMap(\.targets.first)
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(Array(urls.prefix(200))) }
     }
 
     private func hold(_ on: Bool) {
@@ -507,13 +566,12 @@ final class OffloadSession: Identifiable {
         lines.append("Videos to: \(s.videosFolder?.path ?? "-")")
         lines.append("Photos to: \(s.photosFolder?.path ?? "-")")
         lines.append("Backup to: \(usedBackup ? s.backupFolder?.path ?? "-" : "off")")
-        lines.append("Folder for this card: \(subfolderName)")
-        lines.append("Camera media only: \(s.mediaOnly ? "on" : "off")   Leave out proxies: \(s.skipProxies ? "on" : "off")   System files left out: \(leftOutOnCard)")
+        lines.append("Camera media only: \(s.mediaOnly ? "on" : "off")   System files left out: \(leftOutOnCard)")
         for n in spaceNeeds { lines.append("Space on \(n.drive): needs \(Fmt.bytes(n.need)), \(n.free.map(Fmt.bytes) ?? "unknown") free") }
         let mediaLeft = leftOutFiles.filter(CameraMedia.isMedia).count
-        lines.append("Media check: \(files.filter(CameraMedia.isMedia).count + mediaLeft) video, photo and audio files on the card. \(entries.filter { CameraMedia.isMedia($0.file) }.count) in this copy, \(mediaLeft) left out (camera thumbnails), \(excluded.count) unticked by you")
+        lines.append("Media check: \(files.filter(CameraMedia.isMedia).count + mediaLeft) video, photo and audio files on the card. \(entries.filter { CameraMedia.isMedia($0.file) }.count) in this copy, \(mediaLeft) left out (proxies and thumbnails), \(excluded.count) unticked by you")
         if !leftOutFiles.isEmpty {
-            lines.append("LEFT OUT \(leftOutFiles.count) card database, thumbnail and XML files:")
+            lines.append("LEFT OUT \(leftOutFiles.count) proxy, thumbnail, XML and card database files:")
             for f in leftOutFiles { lines.append("  left out  \(f.size) bytes  \(f.relativePath)") }
         }
         let earlier = entries.filter { $0.status == .alreadyThere }
@@ -527,24 +585,28 @@ final class OffloadSession: Identifiable {
     // MARK: Media Hash List
 
     /// Writes a Media Hash List (MHL 1.1, the format OffShoot, ShotPut and
-    /// Silverstack read) into each dated folder: every verified file there,
+    /// Silverstack read) into each folder it copied to: every verified file there,
     /// its size, date and MD5. "Verify a copy" uses it to re-check the copy
     /// any time later, without the card.
     private func writeHashLists() {
         let iso = ISO8601DateFormatter()
+        var rootList: [URL] = []
+        for e in entries {
+            rootList += [primaryFolder(for: e.file), usedBackup ? backupFolder(for: e.file) : nil].compactMap { $0 }
+        }
+        let roots = Set(rootList.map(\.standardizedFileURL))
         var byRoot: [URL: [(String, Entry)]] = [:]
         for e in entries where e.status.isOK && e.md5 != nil {
             for t in e.targets {
-                var u = t
-                while u.lastPathComponent != subfolderName && u.pathComponents.count > 1 { u.deleteLastPathComponent() }
-                guard u.lastPathComponent == subfolderName else { continue }
-                let rel = String(t.path.dropFirst(u.path.count + 1))
-                byRoot[u, default: []].append((rel, e))
+                let path = t.standardizedFileURL.path
+                guard let root = roots.filter({ path.hasPrefix($0.path + "/") }).max(by: { $0.path.count < $1.path.count }) else { continue }
+                byRoot[root, default: []].append((String(path.dropFirst(root.path.count + 1)), e))
             }
         }
         let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd_HHmmss"
-        let name = "Beemr_\(stamp.string(from: finishedAt ?? Date())).mhl"
+        stamp.dateFormat = "yyyy-MM-dd HHmmss"
+        let safe = cardName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let name = "Beemr \(safe) \(stamp.string(from: finishedAt ?? Date())).mhl"
         for (root, items) in byRoot {
             var x = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<hashlist version=\"1.1\">", "  <creatorinfo>",
                      "    <tool>Beemr \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")</tool>",
@@ -580,8 +642,7 @@ final class OffloadSession: Identifiable {
 
     // MARK: Report
 
-    /// Writes "Beemr copy report.txt" into each dated folder and keeps a copy in
-    /// Application Support. Every manifest line is listed with its result.
+    /// Writes the full report into the copy log (Copy history in Beemr), not onto the drive.
     private func writeReports() {
         let df = ISO8601DateFormatter()
         var lines: [String] = []
@@ -590,8 +651,8 @@ final class OffloadSession: Identifiable {
         lines.append("Card: \(cardName)  (\(card.path))")
         lines.append("Started: \(startedAt.map { df.string(from: $0) } ?? "-")   Finished: \(finishedAt.map { df.string(from: $0) } ?? "-")")
         lines.append("Selection: \(isPartial ? "part of the card (\(entries.count) of \(files.count) files)" : "whole card (\(entries.count) files)")")
-        lines.append("Left out by settings: \(leftOutOnCard) system\(OffloadSettings.shared.skipProxies ? " and camera proxy" : "") files")
-        lines.append("Camera media only: \(OffloadSettings.shared.mediaOnly ? "on, \(leftOutFiles.count) card database, thumbnail and XML files left out (listed at the end)" : "off, whole card")")
+        lines.append("Left out by settings: \(leftOutOnCard) system files")
+        lines.append("Camera media only: \(OffloadSettings.shared.mediaOnly ? "on, \(leftOutFiles.count) proxy, thumbnail, XML and card database files left out (listed at the end)" : "off, whole card")")
         lines.append("Backup copy: \(usedBackup ? "yes" : "no")")
         lines.append(speedLine)
         if skippedEarlier > 0 { lines.append("Skipped \(skippedEarlier) files already verified in an earlier copy of this card") }
@@ -619,31 +680,12 @@ final class OffloadSession: Identifiable {
         }
         if !leftOutFiles.isEmpty {
             lines.append("")
-            lines.append("LEFT OUT (card database, thumbnail and XML files, not media)")
+            lines.append("LEFT OUT (proxy, thumbnail, XML and card database files, not media)")
             lines.append("bytes\tcard path")
             for f in leftOutFiles { lines.append("\(f.size)\t\(f.relativePath)") }
         }
-        let text = lines.joined(separator: "\n") + "\n"
-        let stamp = DateFormatter()
-        stamp.dateFormat = "HHmmss"
-        let name = "Beemr copy report \(stamp.string(from: finishedAt ?? Date())).txt"
-
-        var folders = Set<URL>()
-        for e in entries { for t in e.targets {
-            // The dated folder is the first path component under each base.
-            var u = t
-            while u.lastPathComponent != subfolderName && u.pathComponents.count > 1 { u.deleteLastPathComponent() }
-            if u.lastPathComponent == subfolderName { folders.insert(u) }
-        } }
-        let archive = AppConfig.supportDirectory.appendingPathComponent("Reports", isDirectory: true)
-        folders.insert(archive)
-        var written: [URL] = []
-        for folder in folders.sorted(by: { $0.path < $1.path }) {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appendingPathComponent(folder == archive ? "\(subfolderName) \(name)" : name)
-            if (try? text.write(to: url, atomically: true, encoding: .utf8)) != nil { written.append(url) }
-        }
-        reportURLs = written.filter { $0.deletingLastPathComponent() != archive } + written.filter { $0.deletingLastPathComponent() == archive }
+        // The report lives in Beemr's Copy history (the log), not on the SSD.
+        log?.write("REPORT\n" + lines.joined(separator: "\n"))
     }
 
     // MARK: One file

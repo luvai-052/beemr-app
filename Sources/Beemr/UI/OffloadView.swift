@@ -9,6 +9,8 @@ struct OffloadView: View {
     @Bindable private var settings = OffloadSettings.shared
     @ViewState private var mode: PickMode = .everything
     @ViewState private var showLeftOut = false
+    @ViewState private var viewingLog: LogFile?
+    @ViewState private var showAlreadyThere = false
 
     enum PickMode: String, CaseIterable, Identifiable {
         case everything = "Whole card"
@@ -38,6 +40,14 @@ struct OffloadView: View {
                     if session.phase != .copying { verdict }
                     progressCard
                     if !session.failedEntries.isEmpty { failuresCard }
+                    if session.phase != .copying, session.alreadyThereCount > 0 {
+                        QuietButton("See the \(session.alreadyThereCount.formatted()) files that were already there", symbol: "list.bullet") { showAlreadyThere = true }
+                            .popover(isPresented: $showAlreadyThere) {
+                                LeftOutList(files: session.entries.filter { $0.status == .alreadyThere }.map(\.file),
+                                            title: "Already on your drive",
+                                            note: "These were already in the folder (or copied from this card before). Each one's checksum matched the card, so nothing was copied again.")
+                            }
+                    }
                     actionsRow
                     if let e = session.ejectError {
                         Text(e).font(.callout).foregroundStyle(Theme.negative)
@@ -158,11 +168,11 @@ struct OffloadView: View {
                 Label("\(photos.count.formatted()) photos", systemImage: FileKind.photo.symbol)
                 if session.leftOutOnCard > 0 {
                     Label("\(session.leftOutOnCard.formatted()) left out by settings", systemImage: "eye.slash")
-                        .help(settings.skipProxies ? "System files and camera proxies" : "System files like .Spotlight and .Trashes")
+                        .help("System files like .Spotlight and .Trashes")
                 }
                 if !session.leftOutFiles.isEmpty {
                     Button { showLeftOut = true } label: {
-                        Label("\(session.leftOutFiles.count.formatted()) card database and XML files left out", systemImage: "list.bullet")
+                        Label("\(session.leftOutFiles.count.formatted()) files left out (proxies, XML, database)", systemImage: "list.bullet")
                     }
                     .buttonStyle(.plain)
                     .help("Not footage: files the camera uses to index the card. Click to see them.")
@@ -225,20 +235,11 @@ struct OffloadView: View {
                     set: { settings.mediaOnly = $0; session.scan() })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Camera media only")
-                        Text("Copies every video, photo and audio file and leaves out the card's database and clip XML files. Off copies the whole card.")
+                        Text("Copies every video, photo and audio file. Leaves out proxies, thumbnails, clip XMLs and the card's database files, and lists them. Off copies the whole card.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .disabled(session.phase == .copying)
-                Toggle(isOn: Binding(
-                    get: { settings.skipProxies },
-                    set: { settings.skipProxies = $0; session.scan() })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Leave out camera proxy files")
-                        Text("Off copies everything. On skips .LRV, .THM and proxy folders.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                }
                 if !session.spaceNeeds.isEmpty {
                     Divider().opacity(0.5)
                     VStack(alignment: .leading, spacing: 4) {
@@ -256,7 +257,7 @@ struct OffloadView: View {
                         }
                     }
                 }
-                Text("Each card gets its own folder, named \u{201C}\(session.subfolderName)\u{201D}, with the card's folders kept as they are.")
+                Text("Clips and photos go straight into these folders. A file with the same name is never overwritten: the card's copy is saved beside it.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
@@ -333,12 +334,15 @@ struct OffloadView: View {
         let waiting = session.pendingCount
         let total = session.entries.count
         let backup = session.usedBackup ? ", on the SSD and the backup drive" : ""
-        let proxies = (OffloadSettings.shared.skipProxies && session.leftOutOnCard > 0 ? " Camera proxy files were left out by your setting." : "")
-            + (session.leftOutFiles.isEmpty ? "" : " Only card database files were left out.")
+        let proxies = session.leftOutFiles.isEmpty ? "" : " Proxies, XMLs and card database files were left out."
+        let there = session.alreadyThereCount
+        let split = there == 0 ? "All \(total.formatted()) files copied and verified"
+            : there == total ? "All \(total.formatted()) files were already on your drive (checksums match the card), nothing new copied"
+            : "\((total - there).formatted()) copied and verified, \(there.formatted()) already on your drive (checksums match the card)"
         let text: String = if ok && session.safeToFormat {
-            "Safe to format. All \(total.formatted()) files verified against the card\(backup).\(proxies)"
+            "Safe to format. \(split)\(backup).\(proxies)"
         } else if ok {
-            "Copy successful. All \(total.formatted()) selected files verified against the card\(backup). The rest of the card isn't copied, so don't format it yet."
+            "Copy successful. \(split)\(backup). Only part of the card was copied, so don't format it yet."
         } else if failed > 0 {
             "\(failed.formatted()) of \(total.formatted()) files NOT copied. Don't format this card."
         } else {
@@ -368,7 +372,7 @@ struct OffloadView: View {
                         Text("\(Fmt.bytes(Int64(session.bytesPerSecond)))/s")
                             .font(.system(size: 13).monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Text(timecode(Double(session.manifestBytes - session.copiedBytes) / session.bytesPerSecond))
+                        Text(timeLeft(session.eta))
                             .font(.meta)
                             .foregroundStyle(.secondary)
                             .help("Time left")
@@ -379,8 +383,8 @@ struct OffloadView: View {
                       height: 6)
                 // The reconciliation: these always add up to the manifest total.
                 HStack(spacing: 0) {
-                    tally("Verified", session.verifiedCount - session.alreadyThereCount, Theme.positive)
-                    tally("Already on SSD", session.alreadyThereCount, Theme.positive)
+                    tally("Copied and verified", session.verifiedCount - session.alreadyThereCount, Theme.positive)
+                    tally("Already there", session.alreadyThereCount, Theme.accent)
                     tally("Failed", session.failedEntries.count, Theme.negative)
                     tally(session.phase == .copying ? "To go" : "Not copied", session.pendingCount, .secondary)
                     tally("On the list", session.entries.count, .primary)
@@ -437,8 +441,9 @@ struct OffloadView: View {
         }
     }
 
+    /// One main action, the rest quiet text buttons, so it's clear what to do next.
     private var actionsRow: some View {
-        HStack(spacing: Theme.Space.m) {
+        HStack(spacing: Theme.Space.l) {
             switch session.phase {
             case .copying:
                 Button("Stop") { session.stop() }
@@ -448,47 +453,64 @@ struct OffloadView: View {
                     .buttonStyle(.glassProminent).tint(Theme.accent).controlSize(.large)
                     .disabled(session.removed)
             default:
-                if !session.ejected && !session.removed {
-                    if session.allVerified {
-                        Button { session.eject() } label: {
-                            Label("Eject card", systemImage: "eject")
-                                .padding(.horizontal, Theme.Space.s)
-                                .frame(height: 32)
-                        }
-                        .buttonStyle(.glassProminent).tint(Theme.accent).controlSize(.large)
-                    } else {
-                        Button("Eject anyway") { session.eject() }
-                            .buttonStyle(.glass).controlSize(.large)
-                            .help("Ejecting is safe, but don't format the card until every file is copied.")
+                if session.allVerified && session.canEject && !session.ejected && !session.removed {
+                    Button { session.eject() } label: {
+                        Label(session.ejecting ? "Ejecting…" : "Eject card", systemImage: "eject")
+                            .padding(.horizontal, Theme.Space.s)
+                            .frame(height: 32)
                     }
+                    .buttonStyle(.glassProminent).tint(Theme.accent).controlSize(.large)
+                    .disabled(session.ejecting)
+                } else if session.ejected {
+                    Label("Card ejected", systemImage: "checkmark.circle")
+                        .foregroundStyle(Theme.positive).font(.system(size: 14, weight: .medium))
                 }
-                Button("Copy more from this card") { session.pickMore() }
-                    .buttonStyle(.glass).controlSize(.large)
-                    .disabled(session.removed || session.ejected)
+                if !session.removed && !session.ejected {
+                    QuietButton("Copy more from this card", symbol: "plus") { session.pickMore() }
+                }
+                if !session.allVerified && session.canEject && !session.ejected && !session.removed {
+                    QuietButton("Eject anyway", symbol: "eject") { session.eject() }
+                        .help("Ejecting is safe, but don't format the card until every file is copied.")
+                }
             }
-            if session.phase != .copying {
-                Button("Open report") { session.openReport() }
-                    .buttonStyle(.glass).controlSize(.large)
-                    .disabled(session.reportURLs.isEmpty)
+            if session.verifiedCount > 0 {
+                QuietButton("Show in Finder", symbol: "folder") { session.showInFinder() }
             }
-            Button("Open log") { session.openLog() }
-                .buttonStyle(.glass).controlSize(.large)
-                .disabled(session.log == nil)
-            Button("Show in Finder") { session.showInFinder() }
-                .buttonStyle(.glass).controlSize(.large)
-                .disabled(session.verifiedCount == 0)
+            if let log = session.log {
+                QuietButton("View log", symbol: "doc.text") { viewingLog = LogFile(url: log.url) }
+            }
         }
+        .sheet(item: $viewingLog) { LogViewer(file: $0) }
+    }
+}
+
+/// A plain text button for secondary actions.
+struct QuietButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    init(_ title: String, symbol: String, action: @escaping () -> Void) {
+        self.title = title; self.symbol = symbol; self.action = action
+    }
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: 13))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
     }
 }
 
 /// The files "Camera media only" left on the card, so nothing is hidden.
 private struct LeftOutList: View {
     let files: [LocalFile]
+    var title = "Left on the card"
+    var note = "Proxies, thumbnails, clip XMLs and card database files. None of them are your full-quality footage."
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text("Left on the card").font(.headline)
-            Text("Card database, thumbnail and clip XML files. None of them are footage, and the camera rebuilds its database after a format.")
+            Text(title).font(.headline)
+            Text(note)
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
@@ -583,6 +605,7 @@ struct CardsHomeView: View {
     @Environment(AppModel.self) private var model
     @ViewState private var volumes: [URL] = []
     @ViewState private var verify = HashListVerify()
+    @ViewState private var viewingLog: LogFile?
 
     var body: some View {
         ScrollView {
@@ -627,6 +650,8 @@ struct CardsHomeView: View {
 
                 verifyCard
 
+                CopyHistoryCard()
+
                 Card {
                     VStack(alignment: .leading, spacing: Theme.Space.l) {
                         Text("How Beemr makes sure nothing is missed").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -636,8 +661,8 @@ struct CardsHomeView: View {
                                   "Each file is read back from the SSD and its checksum compared with the card. Only a match counts.")
                         safeguard("exclamationmark.octagon", "Failures are loud",
                                   "A red banner, a sound and a notification. Retry copies only the failed files.")
-                        safeguard("doc.text", "A report for every copy",
-                                  "Saved next to the files on the SSD: every file, its checksum and where it went.")
+                        safeguard("doc.text", "A log for every copy",
+                                  "In Copy history below: every file, its checksum and where it went, kept 15 days.")
                         safeguard("number", "A hash list you can check later",
                                   "Each copy gets a Media Hash List (.mhl). Verify a copy re-checks every file against it, weeks later, without the card.")
                         safeguard("lock.shield", "The card is never touched",
@@ -694,7 +719,9 @@ struct CardsHomeView: View {
                         Text("\(p.why): \(p.path)").font(.system(size: 12)).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
-                    Button("Open log") { verify.openLog() }.buttonStyle(.glass)
+                    if let url = verify.logURL {
+                        QuietButton("View log", symbol: "doc.text") { viewingLog = LogFile(url: url) }
+                    }
                 }
             }
         }

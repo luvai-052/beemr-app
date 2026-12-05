@@ -7,6 +7,7 @@ struct ReviewView: View {
     @ViewState private var skipDuplicates = true
     @ViewState private var skipConflicts = false
     @ViewState private var showDuplicateList = false
+    @ViewState private var showOddNames = false
     @ViewState private var pickingTime = false
     @ViewState private var pickedTime = Date().addingTimeInterval(3600)
 
@@ -34,6 +35,7 @@ struct ReviewView: View {
                 }
 
                 if session.place == "Drive" { dailyLimit }
+                if !session.oddNames.isEmpty { oddNamesCard }
                 if !session.duplicates.isEmpty { duplicatesCard }
                 if !session.conflicts.isEmpty { conflictsCard }
 
@@ -107,6 +109,38 @@ struct ReviewView: View {
             .frame(maxWidth: 1040, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// File names with symbols that Dropbox refuses or Windows editors can't open.
+    private var oddNamesCard: some View {
+        let odd = session.oddNames
+        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("\(odd.count.formatted()) file name\(odd.count == 1 ? "" : "s") may cause trouble", systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                QuietButton("See them", symbol: "list.bullet") { showOddNames = true }
+                    .popover(isPresented: $showOddNames) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(odd.prefix(200)) { item in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.file.relativePath).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                                    Text("\(FileNames.problem(item.file.name) ?? "") · uploads as \(FileNames.clean(item.file.name))")
+                                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                        }
+                        .padding(Theme.Space.l).frame(width: 460)
+                    }
+            }
+            Text("Symbols like : ? * or a space at the end can fail on Dropbox or break for an editor on Windows.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle("Fix these names when uploading (symbols become -)", isOn: Binding(get: { session.fixNames }, set: { session.fixNames = $0 }))
+                .font(.system(size: 12))
+        }
+        .padding(Theme.Space.l)
+        .background(Theme.accent.opacity(0.1), in: .rect(cornerRadius: 12))
     }
 
     /// The next 1:00 AM from now.

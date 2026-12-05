@@ -62,6 +62,35 @@ extension Font {
 }
 
 /// "01:42:10", timecode style, for time left.
+/// Time left in plain words, rounded so it doesn't jump around:
+/// "About 4 min left", "About 1 h 25 min left".
+func timeLeft(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "Working out time left…" }
+    if seconds < 60 { return "Less than a minute left" }
+    return "About \(shortTimeLeft(seconds)) left"
+}
+
+/// "4 min", "1 h 25 min", "< 1 min", or "…" while it's still measuring.
+func shortTimeLeft(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "…" }
+    if seconds < 60 { return "< 1 min" }
+    let minutes = seconds / 60
+    let rounded: Int = minutes < 10 ? Int(minutes.rounded()) : minutes < 60 ? Int((minutes / 5).rounded()) * 5 : Int((minutes / 10).rounded()) * 10
+    if rounded < 60 { return "\(rounded) min" }
+    let h = rounded / 60, m = rounded % 60
+    return m == 0 ? "\(h) h" : "\(h) h \(m) min"
+}
+
+/// A steady speed for time left: half the average since the start (which
+/// already includes slow patches), half the recent speed.
+func honestRate(done: Int64, since start: Date?, recent: Double) -> Double {
+    guard let start else { return recent }
+    let elapsed = Date().timeIntervalSince(start)
+    guard elapsed > 20, done > 0 else { return 0 }
+    let average = Double(done) / elapsed
+    return recent > 0 ? average * 0.5 + recent * 0.5 : average
+}
+
 func timecode(_ seconds: Double) -> String {
     guard seconds.isFinite, seconds >= 0 else { return "--:--:--" }
     let s = Int(seconds.rounded())

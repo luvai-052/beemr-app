@@ -50,7 +50,13 @@ enum CameraMedia {
             let dirs = f.relativeDir.lowercased().split(separator: "/").map(String.init)
             let ext = f.url.pathExtension.lowercased()
             let yes: Bool
-            if f.size >= bigFile {
+            let proxy = dirs.contains(where: ScanOptions.proxyFolders.contains)
+                || zip(dirs, dirs.dropFirst()).contains { $0 == "m4root" && $1 == "sub" }
+                || ScanOptions.proxyExtensions.contains(ext)
+            if proxy {
+                // Low-res proxies and thumbnails (Sony SUB, GoPro/DJI .LRV, PROXY folders).
+                yes = false
+            } else if f.size >= bigFile {
                 yes = true
             } else if dirs.contains(where: { $0.hasSuffix(".rdm") || $0.hasSuffix(".rdc") }) {
                 yes = true

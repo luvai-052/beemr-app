@@ -372,8 +372,9 @@ struct DownloadTransferView: View {
                 if !isFinished {
                     VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                         Text("Time left").font(.system(size: 13)).foregroundStyle(.secondary)
-                        Text(session.phase == .downloading ? timecode(session.eta) : "--:--:--")
-                            .font(.system(size: 28, weight: .regular, design: .monospaced))
+                        Text(session.phase == .downloading ? shortTimeLeft(session.eta) : "Paused")
+                            .font(.system(size: 28, weight: .regular))
+                            .contentTransition(.numericText())
                     }
                 }
             }

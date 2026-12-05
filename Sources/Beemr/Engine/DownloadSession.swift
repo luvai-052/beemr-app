@@ -156,8 +156,9 @@ final class DownloadSession {
     var failed: [DownloadItem] { live.failed }
     var progress: Double { totalBytes == 0 ? (doneCount > 0 ? 1 : 0) : Double(receivedBytes) / Double(totalBytes) }
     var eta: Double {
-        guard bytesPerSecond > 1 else { return .infinity }
-        return Double(totalBytes - receivedBytes) / bytesPerSecond
+        let rate = honestRate(done: receivedBytes, since: startedAt, recent: bytesPerSecond)
+        guard rate > 1 else { return .infinity }
+        return Double(totalBytes - receivedBytes) / rate
     }
     var isActive: Bool {
         switch phase {

@@ -40,7 +40,7 @@ final class HashListVerify {
         task = Task {
             let items = await Task.detached { Self.load(folder) }.value
             guard !items.isEmpty else {
-                phase = .failed("No Beemr hash list (.mhl) in this folder. Pick the dated folder a card was copied into.")
+                phase = .failed("No Beemr hash list (.mhl) in this folder. Pick the folder a card was copied into.")
                 log.write("VERIFY: no .mhl files found in \(folder.path)")
                 return
             }

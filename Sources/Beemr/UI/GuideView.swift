@@ -5,7 +5,7 @@ import SwiftUI
 /// RELEASE RULE: every time a feature ships or changes, update `Guide.flows`
 /// (and `Guide.version`) in the same commit. See RELEASING.md.
 enum Guide {
-    static let version = "v0.7.0"
+    static let version = "v0.7.2"
 
     struct Step: Identifiable {
         let symbol: String
@@ -41,7 +41,7 @@ enum Guide {
             Step(symbol: "checklist", title: "Pick what to copy", detail: "Camera media only by default: clips and photos, not the card's database files"),
             Step(symbol: "checkmark.seal", title: "Copy and check", detail: "Each file is read back and compared with the card"),
             Step(symbol: "checkmark.seal", title: "Wait for Safe to format", detail: "Only when the whole card is verified. Part of a card says Copy successful"),
-            Step(symbol: "number", title: "Verify later", detail: "Copy a card › Verify a copy re-checks it from its hash list, no card needed"),
+            Step(symbol: "number", title: "Verify later", detail: "Copy history shows every copy. Verify a copy re-checks one, no card needed"),
         ]),
         Flow(title: "A client's Dropbox folder", symbol: "shippingbox", summary: "Rarely needed. For a client who shares a Dropbox folder with you.", steps: [
             Step(symbol: "envelope.open", title: "Accept their invite", detail: "They share the folder with Can edit"),
