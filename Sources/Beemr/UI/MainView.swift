@@ -552,6 +552,10 @@ private struct CreditFooter: View {
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Link(destination: URL(string: "https://luvai.dev")!) {
+                        Label("More apps at luvai.dev", systemImage: "arrow.up.right.square")
+                            .font(.system(size: 12))
+                    }
                     Text("Slate · Take 2 · Made between shoots")
                         .font(.meta)
                         .foregroundStyle(.tertiary)

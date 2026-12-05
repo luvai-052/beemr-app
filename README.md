@@ -6,14 +6,14 @@ A native macOS app for getting a shoot's photos and footage off an external SSD 
 - Beemr finds files already in that Drive folder (same name and size, confirmed by MD5 checksum) and asks whether to skip them.
 - It uploads several files at once, shows each parallel upload as a lane, and verifies every file's checksum after upload.
 - Pause, quit, sleep, lose Wi‑Fi or unplug the SSD: uploading the same folder again continues from the last confirmed byte.
-- **Download mode** for editors: paste a Drive or Dropbox folder link and get the whole folder as real files (no zip chunks). Several files at once, big files split into 4 to 8 ranged pieces over separate connections, resume, skip files already there, MD5 check on every file, Google Docs saved as Office files.
+- **Download mode** for editors: paste a Drive or Dropbox folder link and get the whole folder as real files (no zip chunks). Several files at once, big Drive files split into 4 to 8 ranged pieces over separate connections, resume, skip files already there, a checksum check on every file, Google Docs saved as Office files.
 - **Card copy**: plug in a camera card and copy its videos and photos to your SSD folders in one click, each copy MD5-checked against the card. Nothing on the card is deleted.
 - **Start later**: schedule an upload, for example tonight at 1 AM.
 - **How it works**: a short visual guide inside the app, updated every release (see [RELEASING.md](RELEASING.md)).
 
 **Installing it? See [INSTALL.md](INSTALL.md)** for a 5-minute, step-by-step guide. How your data is protected: [SECURITY.md](SECURITY.md).
 
-Requires macOS 26 (Tahoe) on Apple Silicon. Dropbox support is planned; the engine talks to a `CloudProvider` protocol so a second service slots in.
+Requires macOS 26 (Tahoe) on Apple Silicon. Dropbox works both ways: download a shared Dropbox folder link, or upload into a folder a client shared with you (see DROPBOX.md).
 
 ## Build
 
@@ -59,3 +59,5 @@ Sources/Beemr/
 Config/       google-client.json (not committed)
 scripts/      build-app.sh
 ```
+
+Made by Luvai D. More apps at [luvai.dev](https://luvai.dev). MIT licensed, see LICENSE.

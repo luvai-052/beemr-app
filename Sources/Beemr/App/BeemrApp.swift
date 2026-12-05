@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let credits = NSMutableAttributedString(
             string: "Made by Luvai D., somewhere between a shoot and the edit, after one too many evenings watching a browser upload one file at a time.",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        credits.append(NSAttributedString(string: "\n\nMore apps: ", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+        credits.append(NSAttributedString(string: "luvai.dev", attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: "https://luvai.dev")!]))
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .applicationName: "Beemr"])
         NSApp.activate()
     }
