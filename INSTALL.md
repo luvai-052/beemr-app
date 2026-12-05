@@ -74,7 +74,7 @@ The same Download screen takes Dropbox links (`dropbox.com/scl/fo/…` for a fol
 
 1. Plug in the card, or click **Copy a card** in the sidebar. Beemr opens the copy screen.
 2. Choose **Whole card**, or **By folder** / **By day** to tick just the folders, days or clips you need.
-   **Camera media only** is on by default: Beemr copies every video, photo and audio file wherever it is on the card (Sony CLIP and DCIM, AVCHD, Canon, RED .RDM folders and the rest), plus any file over 50 MB it doesn't recognise. It leaves out proxies, thumbnails, clip XMLs and the card's database files, and lists every one of them (click **files left out**). Turn it off to copy the whole card.
+   **Camera media only** is on by default: Beemr copies every video, photo and audio file wherever it is on the card (Sony CLIP and DCIM, AVCHD, Canon, RED .RDM folders and the rest), plus any file over 50 MB it doesn't recognise. It leaves out proxies, thumbnails, clip XMLs and the card's database files, and lists every one of them (click **files left out**). Files hidden on the card are never copied, but they're listed there too (marked hidden), so nothing is skipped unseen. Turn Camera media only off to copy the whole card.
 3. The first time, choose where **videos** and **photos** go. Beemr remembers them. Turn on **Also copy to a backup drive** for a second copy.
 4. Click **Copy**. Clips and photos go straight into your folders (no PRIVATE/M4ROOT or DCIM/100MSDCF folders). If videos and photos point at the same folder, Beemr makes a **Videos** and a **Photos** folder inside it so they never mix; the backup drive always gets both. A file with the same name is never overwritten: the card's copy is saved beside it.
 5. Wait for the green **Safe to format** banner, then click **Eject card**. It only appears when the whole card is copied and every file verified (on the backup drive too, if that's on). A partial copy says **Copy successful** instead: don't format that card yet. Files that were already in the folder are counted separately (**Already there**), and you can see which ones.
@@ -94,9 +94,9 @@ Time left is honest: it counts the checking as well as the copying, and is based
 
 Copying is pipelined (the card is read while the last chunk is written to every drive at once), and each copy is read back from the drive itself, not from memory. A file that fails is retried once automatically before Beemr warns you.
 
-Stopped, crashed or pulled the card? Plug it back in and press **Copy**: files already verified are skipped, so it picks up where it left off. The same goes for a card you copied yesterday.
+Stopped, crashed or pulled the card? Plug it back in and press **Copy**: files copied before aren't copied twice. Each earlier copy is read again and compared with the card by checksum, and shows as **Already there** when it matches. If an earlier copy changed since, it's kept and the card's file is saved beside it. The same goes for a card you copied yesterday.
 
-Each copy also gets a small **Media Hash List** (`Beemr <card> <date>.mhl`) in the folder it copied to, the standard format OffShoot, ShotPut and Silverstack read. To re-check a copy later without the card, go to **Copy a card › Verify a copy** and pick that folder. Every file is read and compared with its checksum.
+Each card gets one small **Media Hash List** (`Beemr <card>.mhl`) in each folder it copied to, updated each time you copy that card again, the standard format OffShoot, ShotPut and Silverstack read. To re-check a copy later without the card, go to **Copy a card › Verify a copy** and pick that folder. Every file is read and compared with its checksum.
 
 **Copy history** on the Cards screen lists every copy and verify from the last 15 days. Click one to read its log: the plan, each file with its checksum, the result and the eject. **View log** after a copy opens the same thing.
 

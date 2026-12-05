@@ -109,7 +109,7 @@ final class HashListVerify {
 
 /// Reads the <hash> entries with an MD5 from an MHL 1.x file.
 final class MHLParser: NSObject, XMLParserDelegate {
-    struct Entry { var file = ""; var size: Int64 = 0; var md5 = "" }
+    struct Entry { var file = ""; var size: Int64 = 0; var md5 = ""; var modified = ""; var hashDate = "" }
     private var entries: [Entry] = []
     private var current: Entry?
     private var text = ""
@@ -135,6 +135,8 @@ final class MHLParser: NSObject, XMLParserDelegate {
         case "file": current?.file = v
         case "size": current?.size = Int64(v) ?? 0
         case "md5": current?.md5 = v
+        case "lastmodificationdate": current?.modified = v
+        case "hashdate": current?.hashDate = v
         case "hash": if let c = current { entries.append(c) }; current = nil
         default: break
         }

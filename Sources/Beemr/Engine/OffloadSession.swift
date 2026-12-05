@@ -96,6 +96,8 @@ final class OffloadSession: Identifiable {
     private(set) var leftOutOnCard = 0
     /// Card database and thumbnail files left out by "Camera media only".
     private(set) var leftOutFiles: [LocalFile] = []
+    /// Which left-out files are hidden on the card (never copied, but listed).
+    private(set) var hiddenPaths = Set<String>()
     /// Metadata files that belong to a photo, so they go with the photos.
     private var photoSidecars = Set<String>()
     /// The text log for this card, made when the first copy starts.
@@ -122,8 +124,18 @@ final class OffloadSession: Identifiable {
     private(set) var previousCopy: CardHistory.Match?
 
     /// Identifies the card itself. Formatting gives it a new ID.
-    var volumeID: String {
-        (try? card.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString) ?? "name:" + cardName
+    /// Fixed when the card is first opened: many cards share a name and mount
+    /// point (/Volumes/Untitled), so this tells one card from another.
+    let volumeID: String
+
+    nonisolated static func volumeID(of card: URL, name: String) -> String {
+        let r = try? card.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeURLKey])
+        let base = r?.volumeUUIDString ?? "name:" + name
+        // A folder (not a whole card) is told apart by its path too.
+        if let vol = r?.volume, vol.standardizedFileURL.path != card.standardizedFileURL.path {
+            return base + ":" + card.standardizedFileURL.path
+        }
+        return base
     }
 
     /// The whole card is copied and every file checked, including the backup
@@ -142,6 +154,7 @@ final class OffloadSession: Identifiable {
         self.card = card
         let name = (try? card.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? card.lastPathComponent
         self.cardName = name
+        self.volumeID = Self.volumeID(of: card, name: name)
         scan()
     }
 
@@ -205,6 +218,7 @@ final class OffloadSession: Identifiable {
         options.skipCameraProxies = false
         options.cameraMediaOnly = OffloadSettings.shared.mediaOnly
         options.openPackages = true
+        options.listHiddenFiles = true
         Task {
             let result = await Task.detached { try? LocalScanner.scan(card, options: options) }.value
             guard let result else {
@@ -213,7 +227,8 @@ final class OffloadSession: Identifiable {
             }
             files = result.files
             leftOutOnCard = result.skipped
-            leftOutFiles = result.leftOut
+            leftOutFiles = (result.leftOut + result.hidden).sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+            hiddenPaths = Set(result.hidden.map(\.relativePath))
             var photoStems = Set<String>()
             for f in result.files where f.kind == .photo {
                 photoStems.insert(f.relativeDir.lowercased() + "/" + f.url.deletingPathExtension().lastPathComponent.lowercased())
@@ -268,8 +283,8 @@ final class OffloadSession: Identifiable {
             let vol = DiskSpace.volume(of: folder)?.path ?? folder.path
             need[vol] = (folder, (need[vol]?.1 ?? 0) + bytes)
         }
-        for f in pick { if let d = primaryFolder(for: f) { add(d, f.size) } }
-        if s.backupOn { for f in pick { if let b = backupFolder(for: f) { add(b, f.size) } } }
+        for f in pick { if let d = primaryFolder(for: f), !alreadyIn(d, f) { add(d, f.size) } }
+        if s.backupOn { for f in pick { if let b = backupFolder(for: f), !alreadyIn(b, f) { add(b, f.size) } } }
         return need.map { vol, pair in
             let (folder, bytes) = pair
             let name = DiskSpace.volumeName(of: folder) ?? URL(fileURLWithPath: vol).lastPathComponent
@@ -277,6 +292,24 @@ final class OffloadSession: Identifiable {
         }
         .sorted { $0.drive < $1.drive }
     }
+
+    /// True when this card file is already in `base` with the same size, at
+    /// the place it would land or as an earlier verified copy, so copying it
+    /// won't use more space. Remembered for a few seconds: the space check
+    /// runs on every redraw.
+    private func alreadyIn(_ base: URL, _ f: LocalFile) -> Bool {
+        if Date().timeIntervalSince(presentCheckedAt) > 5 { presentCache = [:]; presentCheckedAt = Date() }
+        let key = base.path + "|" + f.relativePath
+        if let known = presentCache[key] { return known }
+        let target = base.appendingPathComponent(Self.landingPath(f.relativePath))
+        let size = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.size] as? NSNumber
+        let yes = size?.int64Value == f.size
+            || CardHistory.shared.earlierCopy(volume: volumeID, file: f, bases: [base]) != nil
+        presentCache[key] = yes
+        return yes
+    }
+    @ObservationIgnored private var presentCache: [String: Bool] = [:]
+    @ObservationIgnored private var presentCheckedAt = Date.distantPast
 
     /// The problem stopping a copy, in words, or nil when it can start.
     var blocker: String? {
@@ -327,16 +360,18 @@ final class OffloadSession: Identifiable {
                 if usedBackup, let b = backupFolder(for: f) { targets.append(b.appendingPathComponent(land)) }
                 var bases = [primaryFolder(for: f)].compactMap { $0 }
                 if usedBackup, let b = backupFolder(for: f) { bases.append(b) }
-                // Already copied and verified from this card before (a stopped
-                // copy, or the card plugged in again): don't copy it twice.
+                // Copied before from this card (a stopped copy, or the card
+                // plugged in again): point at that copy and check it again
+                // against the card by checksum. A match is "already there"; a
+                // copy that changed since is kept and the card's file saved beside it.
                 if let earlier = CardHistory.shared.earlierCopy(volume: volumeID, file: f, bases: bases) {
                     let when = earlier.date.formatted(date: .abbreviated, time: .shortened)
-                    return Entry(file: f, status: .alreadyThere, md5: earlier.md5, targets: earlier.targets,
-                                 note: "Verified in an earlier copy on \(when)")
+                    return Entry(file: f, targets: earlier.targets,
+                                 note: "Checked again against the card (first copied \(when))")
                 }
                 return Entry(file: f, targets: targets)
             }
-            skippedEarlier = entries.filter { $0.status == .alreadyThere }.count
+            skippedEarlier = entries.filter { $0.note?.hasPrefix("Checked again") == true }.count
             writePlan()
         }
 
@@ -394,10 +429,13 @@ final class OffloadSession: Identifiable {
                 let progress = ByteCounter()
                 counters[entry.id] = progress
                 group.addTask {
-                    let r = await Task.detached(priority: .userInitiated) {
+                    // A detached task doesn't hear Stop on its own: pass it on, so
+                    // Stop ends the file in progress instead of waiting for it.
+                    let job = Task.detached(priority: .userInitiated) {
                         OffloadSession.copyVerified(entry.file.url, to: entry.targets, size: entry.file.size,
                                                     modified: entry.file.modified) { n in progress.add(n) }
-                    }.value
+                    }
+                    let r = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
                     return (i, r)
                 }
             }
@@ -423,12 +461,15 @@ final class OffloadSession: Identifiable {
                 settledBytes += entry.file.size
                 copiedBytes = settledBytes
                 entries[i].md5 = outcome.md5
-                entries[i].note = outcome.note
+                entries[i].note = outcome.note ?? entries[i].note
                 if let finalTargets = outcome.targets { entries[i].targets = finalTargets }
                 switch outcome.result {
                 case .copied: entries[i].status = .verified
                 case .alreadyThere: entries[i].status = .alreadyThere
-                case .failed(let reason): entries[i].status = .failed(reason)
+                case .failed(let reason):
+                    // Cut short by Stop: not a failure, just not done yet.
+                    if Task.isCancelled { entries[i].status = .pending; entries[i].note = nil; settledBytes -= entry.file.size; copiedBytes = settledBytes }
+                    else { entries[i].status = .failed(reason) }
                 }
                 if entries[i].status.isOK, let md5 = outcome.md5 {
                     CardHistory.shared.noteVerified(volume: volumeID, file: entry.file, md5: md5, targets: entries[i].targets)
@@ -571,13 +612,13 @@ final class OffloadSession: Identifiable {
         let mediaLeft = leftOutFiles.filter(CameraMedia.isMedia).count
         lines.append("Media check: \(files.filter(CameraMedia.isMedia).count + mediaLeft) video, photo and audio files on the card. \(entries.filter { CameraMedia.isMedia($0.file) }.count) in this copy, \(mediaLeft) left out (proxies and thumbnails), \(excluded.count) unticked by you")
         if !leftOutFiles.isEmpty {
-            lines.append("LEFT OUT \(leftOutFiles.count) proxy, thumbnail, XML and card database files:")
-            for f in leftOutFiles { lines.append("  left out  \(f.size) bytes  \(f.relativePath)") }
+            lines.append("LEFT OUT \(leftOutFiles.count) proxy, thumbnail, XML, card database and hidden files:")
+            for f in leftOutFiles { lines.append("  left out  \(f.size) bytes  \(f.relativePath)\(hiddenPaths.contains(f.relativePath) ? "  (hidden file)" : "")") }
         }
-        let earlier = entries.filter { $0.status == .alreadyThere }
+        let earlier = entries.filter { $0.note?.hasPrefix("Checked again") == true }
         if !earlier.isEmpty {
-            lines.append("SKIPPED \(earlier.count) files already verified in an earlier copy of this card:")
-            lines += earlier.map { "  " + Self.logLine($0) }
+            lines.append("RE-CHECKING \(earlier.count) files copied before from this card (each copy is read again and compared with the card by checksum):")
+            lines += earlier.map { "  \($0.file.relativePath)  ->  " + $0.targets.map(\.path).joined(separator: " | ") }
         }
         log.write(lines.joined(separator: "\n"))
     }
@@ -603,25 +644,35 @@ final class OffloadSession: Identifiable {
                 byRoot[root, default: []].append((String(path.dropFirst(root.path.count + 1)), e))
             }
         }
-        let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd HHmmss"
         let safe = cardName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        let name = "Beemr \(safe) \(stamp.string(from: finishedAt ?? Date())).mhl"
+        // One list per card per folder. Copying the same card into the same
+        // folder again adds to it: entries for the same file are replaced by
+        // the newer check, the rest are kept.
+        let name = "Beemr \(safe).mhl"
+        let hashDate = iso.string(from: finishedAt ?? Date())
         for (root, items) in byRoot {
+            let url = root.appendingPathComponent(name)
+            var merged: [String: MHLParser.Entry] = [:]
+            for old in MHLParser.parse(url) { merged[old.file] = old }
+            for (rel, e) in items {
+                merged[rel] = MHLParser.Entry(file: rel, size: e.file.size, md5: e.md5 ?? "",
+                                              modified: iso.string(from: e.file.modified), hashDate: hashDate)
+            }
             var x = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<hashlist version=\"1.1\">", "  <creatorinfo>",
                      "    <tool>Beemr \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")</tool>",
                      "    <startdate>\(iso.string(from: startedAt ?? Date()))</startdate>",
-                     "    <finishdate>\(iso.string(from: finishedAt ?? Date()))</finishdate>",
+                     "    <finishdate>\(hashDate)</finishdate>",
                      "    <comment>Card: \(Self.xml(cardName))</comment>", "  </creatorinfo>"]
-            for (rel, e) in items.sorted(by: { $0.0 < $1.0 }) {
-                x += ["  <hash>", "    <file>\(Self.xml(rel))</file>", "    <size>\(e.file.size)</size>",
-                      "    <lastmodificationdate>\(iso.string(from: e.file.modified))</lastmodificationdate>",
-                      "    <md5>\(e.md5 ?? "")</md5>", "    <hashdate>\(iso.string(from: finishedAt ?? Date()))</hashdate>", "  </hash>"]
+            for e in merged.values.sorted(by: { $0.file < $1.file }) {
+                x += ["  <hash>", "    <file>\(Self.xml(e.file))</file>", "    <size>\(e.size)</size>"]
+                if !e.modified.isEmpty { x.append("    <lastmodificationdate>\(e.modified)</lastmodificationdate>") }
+                x += ["    <md5>\(e.md5)</md5>"]
+                if !e.hashDate.isEmpty { x.append("    <hashdate>\(e.hashDate)</hashdate>") }
+                x.append("  </hash>")
             }
             x.append("</hashlist>")
-            let url = root.appendingPathComponent(name)
             if (try? (x.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)) != nil {
-                log?.write("HASH LIST: \(url.path) (\(items.count) files)")
+                log?.write("HASH LIST: \(url.path) (\(items.count) files from this copy, \(merged.count) in the list)")
             }
         }
     }
@@ -655,7 +706,7 @@ final class OffloadSession: Identifiable {
         lines.append("Camera media only: \(OffloadSettings.shared.mediaOnly ? "on, \(leftOutFiles.count) proxy, thumbnail, XML and card database files left out (listed at the end)" : "off, whole card")")
         lines.append("Backup copy: \(usedBackup ? "yes" : "no")")
         lines.append(speedLine)
-        if skippedEarlier > 0 { lines.append("Skipped \(skippedEarlier) files already verified in an earlier copy of this card") }
+        if skippedEarlier > 0 { lines.append("Re-checked \(skippedEarlier) files copied before from this card against the card by checksum") }
         lines.append("")
         lines.append("RESULT: \(failed == 0 && pendingCount == 0 ? "ALL \(entries.count) FILES VERIFIED" : "\(failed) FAILED, \(pendingCount) NOT STARTED. DO NOT FORMAT THIS CARD")")
         if allVerified && isPartial { lines.append("COPY SUCCESSFUL: every selected file verified against the card.") }
@@ -680,9 +731,9 @@ final class OffloadSession: Identifiable {
         }
         if !leftOutFiles.isEmpty {
             lines.append("")
-            lines.append("LEFT OUT (proxy, thumbnail, XML and card database files, not media)")
+            lines.append("LEFT OUT (proxy, thumbnail, XML, card database and hidden files, not media)")
             lines.append("bytes\tcard path")
-            for f in leftOutFiles { lines.append("\(f.size)\t\(f.relativePath)") }
+            for f in leftOutFiles { lines.append("\(f.size)\t\(f.relativePath)\(hiddenPaths.contains(f.relativePath) ? "\t(hidden file)" : "")") }
         }
         // The report lives in Beemr's Copy history (the log), not on the SSD.
         log?.write("REPORT\n" + lines.joined(separator: "\n"))
@@ -718,6 +769,15 @@ final class OffloadSession: Identifiable {
             }
         }
         var writeTo = finalTargets.indices.filter { !existing.contains($0) }
+        // A unique hidden temporary name per copy, so two cards copying into
+        // the same folder at once can never write into each other's file.
+        let tag = UUID().uuidString.prefix(8)
+        func partURL(_ t: URL) -> URL {
+            t.deletingLastPathComponent().appendingPathComponent(".\(t.lastPathComponent).\(tag).beemr-part")
+        }
+        // Every temporary file made, so an error cleans up exactly those even
+        // if a target was renamed after its temporary file was created.
+        var madeParts: [URL] = []
 
         do {
             let sourceHash: String
@@ -726,9 +786,9 @@ final class OffloadSession: Identifiable {
             for i in writeTo {
                 let t = finalTargets[i]
                 try fm.createDirectory(at: t.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let part = t.appendingPathExtension("beemr-part")
-                try? fm.removeItem(at: part)
-                guard fm.createFile(atPath: part.path, contents: nil) else { return CopyOutcome(result: .failed("Couldn't write to \(t.deletingLastPathComponent().lastPathComponent)")) }
+                let part = partURL(t)
+                madeParts.append(part)
+                guard fm.createFile(atPath: part.path, contents: nil) else { for p in madeParts { try? fm.removeItem(at: p) }; return CopyOutcome(result: .failed("Couldn't write to \(t.deletingLastPathComponent().lastPathComponent)")) }
                 parts[i] = (part, try FileHandle(forWritingTo: part))
             }
             let reader = try FileHandle(forReadingFrom: src)
@@ -772,6 +832,10 @@ final class OffloadSession: Identifiable {
             // Same-size files already there: a match counts, a mismatch is kept and the card's copy saved beside it.
             var redo: [Int] = []
             for i in existing {
+                if Task.isCancelled {
+                    for (_, (p, _)) in parts { try? fm.removeItem(at: p) }
+                    return CopyOutcome(result: .failed("Stopped before this file finished"))
+                }
                 if hash(finalTargets[i]) != sourceHash {
                     let t = finalTargets[i]
                     finalTargets[i] = freeName(t)
@@ -797,12 +861,23 @@ final class OffloadSession: Identifiable {
             DispatchQueue.concurrentPerform(iterations: order.count) { k in
                 readBack.set(k, hash(parts[order[k]]!.0))
             }
+            if Task.isCancelled {
+                // Stopped during the check: not a mismatch, just unfinished.
+                for (_, (p, _)) in parts { try? fm.removeItem(at: p) }
+                return CopyOutcome(result: .failed("Stopped before this file finished"))
+            }
             for (k, i) in order.enumerated() where readBack.get(k) != sourceHash {
                 for (_, (p, _)) in parts { try? fm.removeItem(at: p) }
                 return CopyOutcome(result: .failed("Copy on \(finalTargets[i].deletingLastPathComponent().lastPathComponent) didn't match the card"),
                                    md5: sourceHash, note: notes.isEmpty ? nil : notes.joined(separator: "; "), targets: finalTargets)
             }
             for (i, (part, _)) in parts {
+                if fm.fileExists(atPath: finalTargets[i].path) {
+                    // Something else saved a file with this name while we copied: keep both.
+                    let t = finalTargets[i]
+                    finalTargets[i] = freeName(t)
+                    notes.append("A file named \(t.lastPathComponent) appeared while copying; saved as \(finalTargets[i].lastPathComponent)")
+                }
                 try fm.moveItem(at: part, to: finalTargets[i])
                 try? fm.setAttributes([.modificationDate: modified], ofItemAtPath: finalTargets[i].path)
             }
@@ -812,7 +887,7 @@ final class OffloadSession: Identifiable {
             let result: CopyResult = (existing.count == targets.count && redoIsEmpty(redo)) ? .alreadyThere : .copied
             return CopyOutcome(result: result, md5: sourceHash, note: note, targets: finalTargets)
         } catch {
-            for t in finalTargets { try? fm.removeItem(at: t.appendingPathExtension("beemr-part")) }
+            for p in madeParts { try? fm.removeItem(at: p) }
             return CopyOutcome(result: .failed(error.localizedDescription), note: notes.isEmpty ? nil : notes.joined(separator: "; "))
         }
     }

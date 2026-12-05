@@ -425,8 +425,12 @@ final class AppModel {
 
     /// Shows the copy screen for a card (or any folder picked from the menu).
     func openOffload(_ url: URL, activate: Bool) {
+        let name = (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? url.lastPathComponent
+        let id = OffloadSession.volumeID(of: url, name: name)
+        // Same mount point AND the same card: a different card that also mounts
+        // as /Volumes/Untitled must never pick up another card's copy.
         if let existing = offloads.first(where: { $0.card.standardizedFileURL.path == url.standardizedFileURL.path
-                && (!$0.removed || !$0.allVerified) }) {
+                && $0.volumeID == id && (!$0.removed || !$0.allVerified) }) {
             // A card pulled out mid-copy and put back picks up where it was, so Retry works.
             existing.removed = false
             selection = .offload(existing.id)

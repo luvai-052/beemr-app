@@ -31,8 +31,13 @@ struct ScanOptions: Sendable {
     /// Finder treats Sony PRIVATE/AVCHD (and RED .RDM with some apps
     /// installed) as one item, and skipping it would miss the footage.
     var openPackages = false
+    /// Cards only: look at hidden files too, and return them (in `hidden`)
+    /// instead of skipping them unseen. System clutter is still skipped.
+    var listHiddenFiles = false
 
     static let systemNames: Set<String> = [".ds_store", "thumbs.db", "desktop.ini", ".localized", "icon\r"]
+    /// Hidden folders macOS itself keeps on a drive.
+    static let hiddenSystemFolders: Set<String> = [".spotlight-v100", ".trashes", ".fseventsd", ".temporaryitems"]
     static let proxyExtensions: Set<String> = ["lrv", "thm"]
     /// Folders holding only proxies or thumbnails, matched case-insensitively.
     static let proxyFolders: Set<String> = ["proxy", "proxies", "thmbnl"]
@@ -64,20 +69,39 @@ enum LocalScanner {
         let skipped: Int
         /// Files left out by `cameraMediaOnly`, so they can be shown and logged.
         var leftOut: [LocalFile] = []
+        /// Hidden files found when `listHiddenFiles` is on. Never copied.
+        var hidden: [LocalFile] = []
         var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
     }
 
     static func scan(_ root: URL, options: ScanOptions) throws -> Result {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isPackageKey]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isPackageKey, .isHiddenKey]
         let fm = FileManager.default
-        guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+        // A folder that can't be read would otherwise be skipped silently, and
+        // its files missed without a word. Stop the scan instead.
+        let unreadable = ErrorBox()
+        guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: options.listHiddenFiles ? [] : [.skipsHiddenFiles],
+                                         errorHandler: { _, error in unreadable.set(error); return false }) else {
             throw CocoaError(.fileReadNoPermission)
         }
         let rootPath = root.standardizedFileURL.path
         var files: [LocalFile] = []
+        var hidden: [LocalFile] = []
+        var hiddenDirs: [String] = []
         var skipped = 0
         for case let url as URL in walker {
             let values = try url.resourceValues(forKeys: Set(keys))
+            var isHidden = false
+            if options.listHiddenFiles {
+                let lowerName = url.lastPathComponent.lowercased()
+                let path = url.standardizedFileURL.path
+                if values.isDirectory == true, ScanOptions.hiddenSystemFolders.contains(lowerName) {
+                    walker.skipDescendants(); skipped += 1; continue
+                }
+                isHidden = lowerName.hasPrefix(".") || values.isHidden == true
+                    || hiddenDirs.contains { path.hasPrefix($0 + "/") }
+                if isHidden, values.isDirectory == true { hiddenDirs.append(path) }
+            }
             // Treat packages like .fcpbundle or .photoslibrary as opaque: skip with a count.
             if values.isPackage == true, !options.openPackages { walker.skipDescendants(); skipped += 1; continue }
             if values.isDirectory == true {
@@ -101,11 +125,12 @@ enum LocalScanner {
             var rel = url.standardizedFileURL.path
             if rel.hasPrefix(rootPath) { rel.removeFirst(rootPath.count) }
             while rel.hasPrefix("/") { rel.removeFirst() }
-            files.append(LocalFile(
+            let file = LocalFile(
                 url: url, relativePath: rel,
                 size: Int64(values.fileSize ?? 0),
                 modified: values.contentModificationDate ?? .distantPast,
-                kind: FileKind.of(url)))
+                kind: FileKind.of(url))
+            if isHidden { hidden.append(file) } else { files.append(file) }
         }
         if options.skipCameraProxies {
             // XML sidecars sit next to their clip (Sony C0001M01.XML, Canon A001C001_....XML).
@@ -122,11 +147,12 @@ enum LocalScanner {
             }
             skipped += before - files.count
         }
+        if let error = unreadable.error { throw error }
         files.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
         if options.cameraMediaOnly {
             let (keep, leftOut) = CameraMedia.split(files)
-            return Result(files: keep, skipped: skipped, leftOut: leftOut)
+            return Result(files: keep, skipped: skipped, leftOut: leftOut, hidden: hidden)
         }
-        return Result(files: files, skipped: skipped)
+        return Result(files: files, skipped: skipped, hidden: hidden)
     }
 }

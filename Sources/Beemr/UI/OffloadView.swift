@@ -98,8 +98,8 @@ struct OffloadView: View {
     private func alreadyCopied(_ m: CardHistory.Match) -> some View {
         let when = m.date.formatted(date: .abbreviated, time: .shortened)
         let text = m.all
-            ? "You already copied this card on \(when), and all \(m.total.formatted()) files were verified. Copying again skips files already verified, so nothing is copied twice."
-            : "\(m.covered.formatted()) of \(m.total.formatted()) files on this card were already copied and verified on \(when). Copy carries on with the rest."
+            ? "You already copied this card on \(when), and all \(m.total.formatted()) files were verified. Copying again checks those copies against the card by checksum instead of copying them twice."
+            : "\(m.covered.formatted()) of \(m.total.formatted()) files on this card were already copied and verified on \(when). Copy checks those again against the card and copies the rest."
         return HStack(alignment: .top, spacing: Theme.Space.m) {
             Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
             Text(text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -172,11 +172,16 @@ struct OffloadView: View {
                 }
                 if !session.leftOutFiles.isEmpty {
                     Button { showLeftOut = true } label: {
-                        Label("\(session.leftOutFiles.count.formatted()) files left out (proxies, XML, database)", systemImage: "list.bullet")
+                        Label("\(session.leftOutFiles.count.formatted()) files left out (proxies, XML, database\(session.hiddenPaths.isEmpty ? "" : ", hidden"))", systemImage: "list.bullet")
                     }
                     .buttonStyle(.plain)
                     .help("Not footage: files the camera uses to index the card. Click to see them.")
-                    .popover(isPresented: $showLeftOut) { LeftOutList(files: session.leftOutFiles) }
+                    .popover(isPresented: $showLeftOut) {
+                        LeftOutList(files: session.leftOutFiles, hidden: session.hiddenPaths,
+                                    note: session.hiddenPaths.isEmpty
+                                        ? "Proxies, thumbnails, clip XMLs and card database files. None of them are your full-quality footage."
+                                        : "Proxies, thumbnails, clip XMLs, card database files and files hidden on the card. Check the hidden ones: cameras don't normally hide footage.")
+                    }
                 }
             }
             .font(.system(size: 12))
@@ -504,6 +509,7 @@ struct QuietButton: View {
 /// The files "Camera media only" left on the card, so nothing is hidden.
 private struct LeftOutList: View {
     let files: [LocalFile]
+    var hidden: Set<String> = []
     var title = "Left on the card"
     var note = "Proxies, thumbnails, clip XMLs and card database files. None of them are your full-quality footage."
 
@@ -518,6 +524,9 @@ private struct LeftOutList: View {
                     ForEach(files) { f in
                         HStack {
                             Text(f.relativePath).lineLimit(1).truncationMode(.middle)
+                            if hidden.contains(f.relativePath) {
+                                Text("hidden").font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text(Fmt.bytes(f.size)).foregroundStyle(.secondary).monospacedDigit()
                         }
