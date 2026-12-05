@@ -30,11 +30,18 @@ final class HashListVerify {
 
     struct Item: Sendable { let url: URL; let rel: String; let size: Int64; let md5: String }
 
+    /// One file to check: how big it is (for progress) and how to check it.
+    struct Check: Sendable {
+        let rel: String
+        let bytes: Int64
+        let okLine: String
+        let run: @Sendable (ByteCounter) -> String?
+    }
+
+    /// Checks the copy against its saved hash lists (.mhl). No card needed.
     func start(_ folder: URL) {
         guard !isRunning else { return }
-        self.folder = folder
-        problems = []; checked = 0; total = 0; bytesDone = 0; bytesTotal = 0
-        phase = .running
+        prepare(folder)
         let log = CopyLog(cardName: "Verify " + folder.lastPathComponent)
         logURL = log.url
         task = Task {
@@ -44,41 +51,96 @@ final class HashListVerify {
                 log.write("VERIFY: no .mhl files found in \(folder.path)")
                 return
             }
-            total = items.count
-            bytesTotal = items.reduce(0) { $0 + $1.size }
-            log.write("VERIFY START: \(folder.path), \(items.count) files, \(Fmt.bytes(bytesTotal))")
-            let counter = ByteCounter()
-            let ticker = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(400))
-                    self?.bytesDone = counter.value
-                }
-            }
-            for item in items {
-                if Task.isCancelled { break }
-                let why = await Task.detached(priority: .userInitiated) { () -> String? in
+            log.write("VERIFY START (against the saved hash lists): \(folder.path)")
+            await run(items.map { item in
+                Check(rel: item.rel, bytes: item.size, okLine: "OK  md5 \(item.md5)  \(item.rel)") { counter in
                     let fm = FileManager.default
                     guard let a = try? fm.attributesOfItem(atPath: item.url.path) else { return "Missing" }
                     if let size = (a[.size] as? NSNumber)?.int64Value, size != item.size { return "Size changed" }
                     guard let h = OffloadSession.hash(item.url, onBytes: { counter.add($0) }) else { return "Couldn't read" }
                     return h == item.md5 ? nil : "Checksum doesn't match"
-                }.value
-                checked += 1
-                if let why {
-                    problems.append(Problem(path: item.rel, why: why))
-                    log.write("PROBLEM (\(why))  \(item.rel)")
-                } else {
-                    log.write("OK  md5 \(item.md5)  \(item.rel)")
                 }
-            }
-            ticker.cancel()
-            bytesDone = counter.value
-            let stopped = Task.isCancelled
-            log.write(stopped ? "VERIFY STOPPED after \(checked) of \(total)"
-                              : problems.isEmpty ? "VERIFY RESULT: ALL \(total) FILES MATCH" : "VERIFY RESULT: \(problems.count) OF \(total) FILES HAVE PROBLEMS")
-            phase = stopped ? .idle : .done
-            NSSound(named: problems.isEmpty ? "Glass" : "Basso")?.play()
+            }, log: log)
         }
+    }
+
+    /// Checks the copy against the card itself: each card file and each copy
+    /// of it in the folder are read and compared with each other and with the
+    /// checksum saved when it was copied. Reads only, on both sides.
+    func startAgainstCard(_ folder: URL, card: CardHistory.CardCopies, at root: URL) {
+        guard !isRunning else { return }
+        prepare(folder)
+        let log = CopyLog(cardName: "Verify " + folder.lastPathComponent + " against " + card.cardName)
+        logURL = log.url
+        log.write("VERIFY START (against the card \(card.cardName) at \(root.path)): \(folder.path)")
+        let checks = card.files.map { f in
+            Check(rel: f.shown.first ?? f.rel,
+                  bytes: f.size * Int64(1 + f.copies.count),
+                  okLine: "OK  md5 \(f.md5)  \(f.rel) = \(f.shown.joined(separator: ", "))") { counter in
+                let fm = FileManager.default
+                let cardFile = root.appendingPathComponent(f.rel)
+                guard fm.fileExists(atPath: cardFile.path) else { return "Not on the card any more" }
+                for c in f.copies where !fm.fileExists(atPath: c) { return "Copy missing" }
+                let urls = [cardFile] + f.copies.map { URL(fileURLWithPath: $0) }
+                var hashes = [String?](repeating: nil, count: urls.count)
+                let lock = NSLock()
+                DispatchQueue.concurrentPerform(iterations: urls.count) { i in
+                    let h = OffloadSession.hash(urls[i], onBytes: { counter.add($0) })
+                    lock.lock(); hashes[i] = h; lock.unlock()
+                }
+                guard let onCard = hashes[0] else { return "Couldn't read the card file" }
+                if hashes.dropFirst().contains(where: { $0 == nil }) { return "Couldn't read the copy" }
+                if hashes.dropFirst().contains(where: { $0 != onCard }) { return "Copy doesn't match the card" }
+                if onCard != f.md5.lowercased() { return "Card file changed since it was copied" }
+                return nil
+            }
+        }
+        task = Task { await run(checks, log: log) }
+    }
+
+    private func prepare(_ folder: URL) {
+        self.folder = folder
+        problems = []; checked = 0; total = 0; bytesDone = 0; bytesTotal = 0
+        phase = .running
+    }
+
+    private func run(_ items: [Check], log: CopyLog) async {
+        total = items.count
+        bytesTotal = items.reduce(0) { $0 + $1.bytes }
+        log.write("VERIFY: \(items.count) files, \(Fmt.bytes(bytesTotal)) to read. Nothing is copied or changed.")
+        let counter = ByteCounter()
+        let ticker = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(400))
+                self?.bytesDone = counter.value
+            }
+        }
+        for item in items {
+            if Task.isCancelled { break }
+            let job = Task.detached(priority: .userInitiated) { item.run(counter) }
+            let why = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+            if Task.isCancelled { break }
+            checked += 1
+            if let why {
+                problems.append(Problem(path: item.rel, why: why))
+                log.write("PROBLEM (\(why))  \(item.rel)")
+            } else {
+                log.write(item.okLine)
+            }
+        }
+        ticker.cancel()
+        bytesDone = counter.value
+        let stopped = Task.isCancelled
+        log.write(stopped ? "VERIFY STOPPED after \(checked) of \(total)"
+                          : problems.isEmpty ? "VERIFY RESULT: ALL \(total) FILES MATCH" : "VERIFY RESULT: \(problems.count) OF \(total) FILES HAVE PROBLEMS")
+        phase = stopped ? .idle : .done
+        NSSound(named: problems.isEmpty ? "Glass" : "Basso")?.play()
+    }
+
+    /// Back to nothing chosen, for a new folder.
+    func reset() {
+        guard !isRunning else { return }
+        phase = .idle; folder = nil; problems = []; checked = 0; total = 0; logURL = nil
     }
 
     func stop() { task?.cancel() }

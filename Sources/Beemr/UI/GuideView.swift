@@ -5,7 +5,7 @@ import SwiftUI
 /// RELEASE RULE: every time a feature ships or changes, update `Guide.flows`
 /// (and `Guide.version`) in the same commit. See RELEASING.md.
 enum Guide {
-    static let version = "v0.7.2"
+    static let version = "v0.8.0"
 
     struct Step: Identifiable {
         let symbol: String
@@ -37,11 +37,16 @@ enum Guide {
             Step(symbol: "checkmark.seal", title: "Start download", detail: "Big videos come down in pieces at once"),
         ]),
         Flow(title: "Copy a camera card", symbol: "sdcard", summary: "Card to your SSD, checked file by file. Nothing on the card is deleted.", steps: [
-            Step(symbol: "sdcard", title: "Plug in the card", detail: "Or press Copy a card"),
-            Step(symbol: "checklist", title: "Pick what to copy", detail: "Camera media only by default: clips and photos, not the card's database files"),
-            Step(symbol: "checkmark.seal", title: "Copy and check", detail: "Each file is read back and compared with the card"),
-            Step(symbol: "checkmark.seal", title: "Wait for Safe to format", detail: "Only when the whole card is verified. Part of a card says Copy successful"),
-            Step(symbol: "number", title: "Verify later", detail: "Copy history shows every copy. Verify a copy re-checks one, no card needed"),
+            Step(symbol: "sdcard", title: "1. Pick the card", detail: "Cards, then Copy a card. Click the card, or choose a folder"),
+            Step(symbol: "folder", title: "2. Choose where it goes", detail: "Videos and Photos folders. Green means it fits"),
+            Step(symbol: "slider.horizontal.3", title: "3. Check the settings", detail: "Camera media only, backup drive, part of the card. Press Looks right, for every card"),
+            Step(symbol: "checkmark.seal", title: "4. Copy", detail: "One button. Each file is read back and compared with the card"),
+            Step(symbol: "eject", title: "Safe to format, then Eject", detail: "Only when the whole card is verified. Part of a card says Copy successful"),
+        ]),
+        Flow(title: "Verify a copy", symbol: "checkmark.seal", summary: "Check a copy is still perfect, before you format or archive.", steps: [
+            Step(symbol: "folder", title: "1. Pick the copied folder", detail: "Cards, then Verify a copy"),
+            Step(symbol: "sdcard", title: "2. Check against", detail: "The card itself (most thorough), or the saved hash list when the card is gone"),
+            Step(symbol: "checkmark.seal", title: "3. Verify", detail: "Reads only. All match, or a list of what doesn't. History keeps the log"),
         ]),
         Flow(title: "A client's Dropbox folder", symbol: "shippingbox", summary: "Rarely needed. For a client who shares a Dropbox folder with you.", steps: [
             Step(symbol: "envelope.open", title: "Accept their invite", detail: "They share the folder with Can edit"),

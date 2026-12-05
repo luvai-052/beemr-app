@@ -8,7 +8,7 @@ import SwiftUI
 /// control with `.tourTarget(...)`) in the same commit as `Guide.flows`. See RELEASING.md.
 enum TourTarget: String {
     case uploadTile, fromCard, toCard, checkButton
-    case downloadTile, linkField, saveTo, cardTile
+    case downloadTile, linkField, saveTo, cardTile, cardModes
     case statsTile, guideRow
 }
 
@@ -45,8 +45,11 @@ final class Tour {
         Step(target: .saveTo, title: "Choose where it lands",
              text: "For example a folder on your editing SSD. Big videos come down in several pieces at once.",
              selection: .download),
-        Step(target: .cardTile, title: "Copy a card",
-             text: "Plug in a camera card to copy its clips and photos to your SSD, all of them or just some days. The card's database files are left out and listed. Every file is checked against the card, and it only says Safe to format once all of it is verified. Clips and photos land straight in your folders, never mixed. Stopped or unplugged? Plug it back in and it carries on. Copy history keeps a log of every copy.",
+        Step(target: .cardTile, title: "Cards",
+             text: "Plug in a camera card to copy its clips and photos to your SSD, or check a copy you made before. Every file is checked against the card, and nothing on the card is ever changed.",
+             selection: .cards),
+        Step(target: .cardModes, title: "Copy, or verify",
+             text: "Copy a card is four steps: pick the card, choose where it goes, check the settings, copy. You confirm the settings for every card, so nothing is missed. It only says Safe to format once all of it is verified. Verify a copy checks an earlier copy against the card itself, or its saved hash list.",
              selection: .cards),
         Step(target: .statsTile, title: "Your stats",
              text: "Time saved, speeds and every past transfer. Camera cards: just plug one in and Beemr offers to copy it to your SSD.",

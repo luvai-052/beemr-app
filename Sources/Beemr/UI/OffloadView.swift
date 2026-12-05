@@ -19,24 +19,22 @@ struct OffloadView: View {
         var id: String { rawValue }
     }
 
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.xxl) {
-                header
                 switch session.phase {
-                case .scanning:
-                    HStack(spacing: Theme.Space.m) {
-                        ProgressView().controlSize(.small)
-                        Text("Reading the card…").foregroundStyle(.secondary)
+                case .scanning, .failed, .ready:
+                    // Setting up: the same three steps as the Cards screen.
+                    VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                        CardsTop()
+                        step1
+                        step2
+                        step3
+                        step4
                     }
-                case .failed(let message):
-                    Card { Text(message).foregroundStyle(Theme.negative) }
-                case .ready:
-                    if let prev = session.previousCopy { alreadyCopied(prev) }
-                    pickCard
-                    destinations
-                    startRow
                 default:
+                    header
                     if session.phase != .copying { verdict }
                     progressCard
                     if !session.failedEntries.isEmpty { failuresCard }
@@ -58,6 +56,257 @@ struct OffloadView: View {
             .frame(maxWidth: 1040, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .onAppear {
+            if !session.excluded.isEmpty, mode == .everything { mode = .folders }
+        }
+    }
+
+    // MARK: Step 1, the card
+
+    private var step1: some View {
+        StepCard(number: 1, title: "Pick the card", state: session.phase == .ready ? .done : .active) {
+            HStack(spacing: Theme.Space.m) {
+                Image(systemName: OffloadSession.isCameraCard(session.card) ? "sdcard.fill" : "folder.fill")
+                    .font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.cardName).font(.system(size: 15, weight: .semibold))
+                    switch session.phase {
+                    case .scanning:
+                        HStack(spacing: Theme.Space.s) {
+                            ProgressView().controlSize(.mini)
+                            Text("Reading the card…").font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                    case .failed(let message):
+                        Text(message).font(.system(size: 12)).foregroundStyle(Theme.negative)
+                    default:
+                        Text("\(session.files.count.formatted()) files · \(Fmt.bytes(session.files.reduce(0) { $0 + $1.size }))")
+                            .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                Spacer()
+                Button("Change card") {
+                    model.remove(session)
+                    model.selection = .cards
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12))
+                .disabled(session.phase == .copying)
+            }
+            if session.phase == .ready {
+                leftOutLine
+                if let prev = session.previousCopy { alreadyCopied(prev) }
+            }
+        }
+    }
+
+    @ViewBuilder private var leftOutLine: some View {
+        if !session.leftOutFiles.isEmpty || session.leftOutOnCard > 0 {
+            HStack(spacing: Theme.Space.l) {
+                if !session.leftOutFiles.isEmpty {
+                    Button { showLeftOut = true } label: {
+                        Label("\(session.leftOutFiles.count.formatted()) files left out (proxies, XML, database\(session.hiddenPaths.isEmpty ? "" : ", hidden"))", systemImage: "list.bullet")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Not footage: files the camera uses to index the card. Click to see them.")
+                    .popover(isPresented: $showLeftOut) {
+                        LeftOutList(files: session.leftOutFiles, hidden: session.hiddenPaths,
+                                    note: session.hiddenPaths.isEmpty
+                                        ? "Proxies, thumbnails, clip XMLs and card database files. None of them are your full-quality footage."
+                                        : "Proxies, thumbnails, clip XMLs, card database files and files hidden on the card. Check the hidden ones: cameras don't normally hide footage.")
+                    }
+                }
+                if session.leftOutOnCard > 0 {
+                    Label("\(session.leftOutOnCard.formatted()) system file\(session.leftOutOnCard == 1 ? "" : "s") skipped", systemImage: "eye.slash")
+                        .help("System files like .Spotlight and .Trashes")
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Step 2, where it goes
+
+    /// The folder for each kind on this card, if it's chosen, there, and big enough.
+    private var destinationsOK: Bool {
+        let pick = session.selected.isEmpty ? session.files : session.selected
+        var folders: [URL?] = []
+        if pick.contains(where: { $0.kind != .photo }) { folders.append(settings.videosFolder) }
+        if pick.contains(where: { $0.kind == .photo }) { folders.append(settings.photosFolder) }
+        for f in folders {
+            guard let f else { return false }
+            if let n = session.spaceNeed(for: f) {
+                if n.free == nil || !n.fits { return false }
+            } else if DiskSpace.free(at: f) == nil {
+                return false
+            }
+        }
+        return true
+    }
+
+    private var step2: some View {
+        let pick = session.selected.isEmpty ? session.files : session.selected
+        return StepCard(number: 2, title: "Choose where it goes",
+                        state: session.phase != .ready ? .locked : (destinationsOK ? .done : .active)) {
+            VStack(alignment: .leading, spacing: Theme.Space.l) {
+                if pick.contains(where: { $0.kind != .photo }) {
+                    destinationRow("Videos go to", folder: settings.videosFolder) { settings.videosFolder = $0 }
+                }
+                if pick.contains(where: { $0.kind == .photo }) {
+                    destinationRow("Photos go to", folder: settings.photosFolder) { settings.photosFolder = $0 }
+                }
+                Text("Clips and photos go straight into these folders. A file with the same name is never overwritten: the card's copy is saved beside it.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: Step 3, check the settings
+
+    private var step3State: StepState {
+        guard session.phase == .ready, destinationsOK else { return .locked }
+        return session.settingsConfirmed ? .done : .active
+    }
+
+    /// A problem with the settings in step 3 (the backup drive, or nothing picked).
+    private var settingsProblem: String? {
+        guard let b = session.blocker, destinationsOK else { return nil }
+        if b.hasPrefix("Choose where") { return nil }
+        return b
+    }
+
+    private var step3: some View {
+        let confirmed = session.settingsConfirmed
+        return StepCard(number: 3, title: "Check the settings", state: step3State) {
+            VStack(alignment: .leading, spacing: Theme.Space.l) {
+                Text(confirmed ? "Confirmed for this card." : "Check these for every card, so nothing is missed.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                settingsList
+                    .disabled(confirmed)
+                    .opacity(confirmed ? 0.75 : 1)
+                if let p = settingsProblem {
+                    Label(p, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13)).foregroundStyle(Theme.negative)
+                }
+                if confirmed {
+                    Button("Edit") { session.settingsConfirmed = false }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12))
+                } else {
+                    PrimaryStepButton(title: "Looks right", symbol: "checkmark") { session.settingsConfirmed = true }
+                        .disabled(settingsProblem != nil)
+                }
+            }
+        }
+    }
+
+    private var settingsList: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.l) {
+            setting("Camera media only",
+                    value: settings.mediaOnly
+                        ? "On: copies every video, photo and audio file. Leaves out proxies, thumbnails, clip XMLs and the card's database files, and lists them."
+                        : "Off: copies every file on the card.",
+                    isOn: Binding(get: { settings.mediaOnly },
+                                  set: { settings.mediaOnly = $0; session.settingsConfirmed = false; session.scan() }))
+            Divider().opacity(0.5)
+            setting("Also copy to a backup drive",
+                    value: settings.backupOn
+                        ? "On: a second verified copy goes to \(settings.backupFolder.map(displayPath) ?? "a folder you choose below")."
+                        : "Off: one copy, in the folders from step 2.",
+                    isOn: Binding(get: { settings.backupOn },
+                                  set: { settings.backupOn = $0; session.settingsConfirmed = false }))
+            if settings.backupOn {
+                destinationRow("Backup goes to", folder: settings.backupFolder) {
+                    settings.backupFolder = $0
+                    session.settingsConfirmed = false
+                }
+                .padding(.leading, Theme.Space.l)
+            }
+            Divider().opacity(0.5)
+            setting("Copy only part of the card",
+                    value: session.isPartial
+                        ? "On: \(session.selected.count.formatted()) of \(session.files.count.formatted()) files (\(Fmt.bytes(session.selectedBytes))). Don't format the card after."
+                        : mode != .everything ? "On: tick the folders, days or clips below."
+                        : "Off: the whole card, all \(session.files.count.formatted()) files (\(Fmt.bytes(session.files.reduce(0) { $0 + $1.size }))).",
+                    isOn: Binding(get: { mode != .everything },
+                                  set: { on in
+                                      mode = on ? .folders : .everything
+                                      if !on { session.excluded = [] }
+                                      session.settingsConfirmed = false
+                                  }))
+            if mode != .everything { partPicker }
+        }
+        .toggleStyle(.switch)
+        // The Mac's own accent colour: the step's button stays the only yellow thing.
+        .tint(Color(nsColor: .controlAccentColor))
+        .onChange(of: session.excluded) { _, _ in session.settingsConfirmed = false }
+    }
+
+    private func setting(_ title: String, value: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(value).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var partPicker: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(spacing: Theme.Space.m) {
+                Picker("", selection: $mode) {
+                    Text("By folder").tag(PickMode.folders)
+                    Text("By day").tag(PickMode.days)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Button("Select all") { session.excluded = [] }
+                Button("Select none") { session.setIncluded(session.files.map(\.relativePath), false) }
+                Spacer()
+                Text("\(session.selected.count.formatted()) of \(session.files.count.formatted()) files · \(Fmt.bytes(session.selectedBytes))")
+                    .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .buttonStyle(.link)
+            .font(.system(size: 12))
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(groups) { g in
+                    GroupRow(group: g, session: session)
+                    if g.id != groups.last?.id { Divider().opacity(0.4) }
+                }
+            }
+            .padding(.horizontal, Theme.Space.m)
+            .background(Theme.fill, in: .rect(cornerRadius: 10))
+        }
+        .padding(.leading, Theme.Space.l)
+    }
+
+    // MARK: Step 4, copy
+
+    private var step4: some View {
+        StepCard(number: 4, title: "Copy",
+                 state: session.phase == .ready && session.settingsConfirmed && session.blocker == nil ? .active : .locked) {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                PrimaryStepButton(title: copyTitle) { session.start() }
+                Text("Each file is checked against the card. Nothing on the card is changed.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var copyTitle: String {
+        let pick = session.selected
+        func n(_ count: Int, _ one: String, _ many: String) -> String? {
+            count == 0 ? nil : "\(count.formatted()) \(count == 1 ? one : many)"
+        }
+        let parts = [n(pick.filter { $0.kind == .photo }.count, "photo", "photos"),
+                     n(pick.filter { $0.kind == .video }.count, "clip", "clips"),
+                     n(pick.filter { $0.kind == .other }.count, "other file", "other files")].compactMap { $0 }
+        let list = parts.count > 1 ? parts.dropLast().joined(separator: ", ") + " and " + parts.last! : parts.first ?? "0 files"
+        return "Copy \(list) (\(Fmt.bytes(session.selectedBytes)))"
     }
 
     private var header: some View {
@@ -105,88 +354,9 @@ struct OffloadView: View {
             Text(text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .foregroundStyle(Theme.accent)
-        .padding(Theme.Space.l)
-        .background(Theme.accent.opacity(0.1), in: .rect(cornerRadius: 12))
-    }
-
-    // MARK: What to copy
-
-    private var pickCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Space.l) {
-                HStack {
-                    Text("What to copy").font(.system(size: 13)).foregroundStyle(.secondary)
-                    Spacer()
-                    Picker("", selection: $mode) {
-                        ForEach(PickMode.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .onChange(of: mode) { _, new in
-                        if new == .everything { session.excluded = [] }
-                    }
-                }
-
-                summary
-
-                if mode != .everything {
-                    HStack(spacing: Theme.Space.m) {
-                        Button("Select all") { session.excluded = [] }
-                        Button("Select none") { session.setIncluded(session.files.map(\.relativePath), false) }
-                    }
-                    .buttonStyle(.link)
-                    .font(.system(size: 12))
-
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(groups) { g in
-                            GroupRow(group: g, session: session)
-                            if g.id != groups.last?.id { Divider().opacity(0.4) }
-                        }
-                    }
-                    .padding(.horizontal, Theme.Space.m)
-                    .background(Theme.fill, in: .rect(cornerRadius: 10))
-                }
-            }
-        }
-    }
-
-    private var summary: some View {
-        let all = session.files
-        let pick = session.selected
-        let videos = pick.filter { $0.kind != .photo }
-        let photos = pick.filter { $0.kind == .photo }
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Text(pick.count.formatted()).font(.figure)
-                Text("of \(all.count.formatted()) files · \(Fmt.bytes(session.selectedBytes))")
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: Theme.Space.l) {
-                Label("\(videos.count.formatted()) videos and other files", systemImage: FileKind.video.symbol)
-                Label("\(photos.count.formatted()) photos", systemImage: FileKind.photo.symbol)
-                if session.leftOutOnCard > 0 {
-                    Label("\(session.leftOutOnCard.formatted()) left out by settings", systemImage: "eye.slash")
-                        .help("System files like .Spotlight and .Trashes")
-                }
-                if !session.leftOutFiles.isEmpty {
-                    Button { showLeftOut = true } label: {
-                        Label("\(session.leftOutFiles.count.formatted()) files left out (proxies, XML, database\(session.hiddenPaths.isEmpty ? "" : ", hidden"))", systemImage: "list.bullet")
-                    }
-                    .buttonStyle(.plain)
-                    .help("Not footage: files the camera uses to index the card. Click to see them.")
-                    .popover(isPresented: $showLeftOut) {
-                        LeftOutList(files: session.leftOutFiles, hidden: session.hiddenPaths,
-                                    note: session.hiddenPaths.isEmpty
-                                        ? "Proxies, thumbnails, clip XMLs and card database files. None of them are your full-quality footage."
-                                        : "Proxies, thumbnails, clip XMLs, card database files and files hidden on the card. Check the hidden ones: cameras don't normally hide footage.")
-                    }
-                }
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-        }
+        .foregroundStyle(.secondary)
+        .padding(Theme.Space.m)
+        .background(Theme.fill, in: .rect(cornerRadius: 10))
     }
 
     private var groups: [FileGroup] {
@@ -210,83 +380,46 @@ struct OffloadView: View {
         }
     }
 
-    // MARK: Where it goes
-
-    private var destinations: some View {
-        let pick = session.selected
-        return Card {
-            VStack(alignment: .leading, spacing: Theme.Space.l) {
-                if pick.contains(where: { $0.kind != .photo }) {
-                    destinationRow("Videos go to", folder: settings.videosFolder) { settings.videosFolder = $0 }
-                    Divider().opacity(0.5)
+    private func destinationRow(_ label: String, folder: URL?, set: @escaping (URL) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: Theme.Space.m) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    Text(folder.map(displayPath) ?? "Not chosen yet")
+                        .font(.system(size: 14))
+                        .foregroundStyle(folder == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                if pick.contains(where: { $0.kind == .photo }) {
-                    destinationRow("Photos go to", folder: settings.photosFolder) { settings.photosFolder = $0 }
-                    Divider().opacity(0.5)
+                Spacer()
+                if folder == nil {
+                    Button("Choose…") { if let url = Self.pickFolder(label) { set(url) } }
+                        .buttonStyle(.glass)
+                } else {
+                    Button("Change") { if let url = Self.pickFolder(label) { set(url) } }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12))
                 }
-                Toggle(isOn: $settings.backupOn) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Also copy to a backup drive")
-                        Text("A second verified copy of everything, on another drive.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                if settings.backupOn {
-                    destinationRow("Backup goes to", folder: settings.backupFolder) { settings.backupFolder = $0 }
-                }
-                Divider().opacity(0.5)
-                Toggle(isOn: Binding(
-                    get: { settings.mediaOnly },
-                    set: { settings.mediaOnly = $0; session.scan() })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Camera media only")
-                        Text("Copies every video, photo and audio file. Leaves out proxies, thumbnails, clip XMLs and the card's database files, and lists them. Off copies the whole card.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(session.phase == .copying)
-                if !session.spaceNeeds.isEmpty {
-                    Divider().opacity(0.5)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Space").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                        ForEach(session.spaceNeeds) { n in
-                            Label {
-                                Text(n.free == nil ? "\(n.drive): not plugged in"
-                                     : "\(n.drive): needs \(Fmt.bytes(n.need)), \(Fmt.bytes(n.free ?? 0)) free")
-                                    .monospacedDigit()
-                            } icon: {
-                                Image(systemName: n.fits ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                                    .foregroundStyle(n.fits ? Theme.positive : Theme.negative)
-                            }
-                            .font(.system(size: 13))
-                        }
-                    }
-                }
-                Text("Clips and photos go straight into these folders. A file with the same name is never overwritten: the card's copy is saved beside it.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
             }
-            .toggleStyle(.switch)
-            .tint(Theme.accent)
+            if let folder { spaceLine(folder) }
         }
     }
 
-    private func destinationRow(_ label: String, folder: URL?, set: @escaping (URL) -> Void) -> some View {
-        HStack(spacing: Theme.Space.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                Text(folder.map(displayPath) ?? "Not chosen yet")
-                    .font(.system(size: 13))
-                    .foregroundStyle(folder == nil ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+    /// Will it fit? Green if it does, red if not, right under the drive.
+    private func spaceLine(_ folder: URL) -> some View {
+        let name = DiskSpace.volumeName(of: folder) ?? folder.lastPathComponent
+        let (text, ok): (String, Bool) = {
+            if let n = session.spaceNeed(for: folder) {
+                if n.free == nil { return ("\(n.drive) isn't plugged in", false) }
+                return n.fits ? ("Fits: needs \(Fmt.bytes(n.need)), \(Fmt.bytes(n.free ?? 0)) free on \(n.drive)", true)
+                              : ("Not enough space: needs \(Fmt.bytes(n.need)), only \(Fmt.bytes(n.free ?? 0)) free on \(n.drive)", false)
             }
-            Spacer()
-            Button(folder == nil ? "Choose…" : "Change…") {
-                if let url = Self.pickFolder(label) { set(url) }
-            }
-            .buttonStyle(.glass)
-        }
+            guard let free = DiskSpace.free(at: folder) else { return ("\(name) isn't plugged in", false) }
+            return ("Fits: \(Fmt.bytes(free)) free on \(name)", true)
+        }()
+        return Label(text, systemImage: ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(ok ? Theme.positive : Theme.negative)
     }
 
     private func displayPath(_ url: URL) -> String {
@@ -304,30 +437,6 @@ struct OffloadView: View {
         panel.message = title
         panel.prompt = "Use This Folder"
         return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    private var startRow: some View {
-        HStack(spacing: Theme.Space.m) {
-            Button { session.start() } label: {
-                Text(session.isPartial ? "Copy \(session.selected.count.formatted()) selected files"
-                                       : "Copy all \(session.selected.count.formatted()) files")
-                    .padding(.horizontal, Theme.Space.s)
-                    .frame(height: 32)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(Theme.accent)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
-            .disabled(session.blocker != nil)
-
-            Button("Not now") { model.remove(session) }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-
-            if let blocker = session.blocker {
-                Text(blocker).font(.callout).foregroundStyle(.secondary)
-            }
-        }
     }
 
     // MARK: During and after
@@ -355,8 +464,9 @@ struct OffloadView: View {
         }
         return HStack(spacing: Theme.Space.m) {
             Image(systemName: session.safeToFormat ? "checkmark.seal.fill" : ok ? "checkmark.circle.fill" : "exclamationmark.octagon.fill")
-                .font(.system(size: 22))
-            Text(text).font(.system(size: 15, weight: .semibold))
+                .font(.system(size: ok ? 30 : 22))
+            Text(text).font(.system(size: ok ? 18 : 15, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .foregroundStyle(ok ? Theme.positive : Theme.negative)
@@ -446,6 +556,22 @@ struct OffloadView: View {
         }
     }
 
+    /// The folder this card was copied into, for Verify this copy.
+    private var copiedFolder: URL? {
+        let kinds = Set(session.entries.map { $0.file.kind == .photo })
+        if kinds == [true] { return settings.photosFolder }
+        if kinds == [false] { return settings.videosFolder }
+        if let v = settings.videosFolder, let p = settings.photosFolder {
+            if v.standardizedFileURL == p.standardizedFileURL { return v }
+            // Different folders: their common parent, if it isn't the drive itself.
+            let a = v.standardizedFileURL.pathComponents, b = p.standardizedFileURL.pathComponents
+            let common = zip(a, b).prefix { $0 == $1 }.map(\.0)
+            if common.count > 3 { return URL(fileURLWithPath: NSString.path(withComponents: common)) }
+            return v
+        }
+        return settings.videosFolder ?? settings.photosFolder
+    }
+
     /// One main action, the rest quiet text buttons, so it's clear what to do next.
     private var actionsRow: some View {
         HStack(spacing: Theme.Space.l) {
@@ -454,18 +580,12 @@ struct OffloadView: View {
                 Button("Stop") { session.stop() }
                     .buttonStyle(.glass).controlSize(.large)
             case .stopped:
-                Button("Continue copying") { session.start() }
-                    .buttonStyle(.glassProminent).tint(Theme.accent).controlSize(.large)
+                PrimaryStepButton(title: "Continue copying") { session.start() }
                     .disabled(session.removed)
             default:
                 if session.allVerified && session.canEject && !session.ejected && !session.removed {
-                    Button { session.eject() } label: {
-                        Label(session.ejecting ? "Ejecting…" : "Eject card", systemImage: "eject")
-                            .padding(.horizontal, Theme.Space.s)
-                            .frame(height: 32)
-                    }
-                    .buttonStyle(.glassProminent).tint(Theme.accent).controlSize(.large)
-                    .disabled(session.ejecting)
+                    PrimaryStepButton(title: session.ejecting ? "Ejecting…" : "Eject card", symbol: "eject") { session.eject() }
+                        .disabled(session.ejecting)
                 } else if session.ejected {
                     Label("Card ejected", systemImage: "checkmark.circle")
                         .foregroundStyle(Theme.positive).font(.system(size: 14, weight: .medium))
@@ -477,6 +597,15 @@ struct OffloadView: View {
                     QuietButton("Eject anyway", symbol: "eject") { session.eject() }
                         .help("Ejecting is safe, but don't format the card until every file is copied.")
                 }
+            }
+            if session.phase == .finished, session.allVerified, let folder = copiedFolder {
+                QuietButton("Verify this copy", symbol: "checkmark.seal") {
+                    model.verifier.reset()
+                    model.verifyFolder = folder
+                    model.cardsVerify = true
+                    model.selection = .cards
+                }
+                .help("Check the copy again later, against the card or its hash list")
             }
             if session.verifiedCount > 0 {
                 QuietButton("Show in Finder", symbol: "folder") { session.showInFinder() }
@@ -500,6 +629,7 @@ struct QuietButton: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: symbol).font(.system(size: 13))
+                .fixedSize()
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
@@ -604,169 +734,5 @@ private struct CheckBox: View {
                 .foregroundStyle(state == .off ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.accent))
         }
         .buttonStyle(.plain)
-    }
-}
-
-// MARK: Cards home
-
-/// The Card button: cards plugged in right now, and what Beemr does to keep them safe.
-struct CardsHomeView: View {
-    @Environment(AppModel.self) private var model
-    @ViewState private var volumes: [URL] = []
-    @ViewState private var verify = HashListVerify()
-    @ViewState private var viewingLog: LogFile?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.xxl) {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    Text("Copy a card to your SSD").font(.system(size: 28, weight: .medium))
-                    Text("All of it, or just some folders, days or clips. Every file is checked, and nothing on the card is ever deleted.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: 560, alignment: .leading)
-                }
-
-                Card {
-                    VStack(alignment: .leading, spacing: Theme.Space.m) {
-                        Text("Plugged in").font(.system(size: 13)).foregroundStyle(.secondary)
-                        if volumes.isEmpty {
-                            Text("No card found. Plug one in, or choose a folder.")
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-                        }
-                        ForEach(volumes, id: \.self) { v in
-                            HStack(spacing: Theme.Space.m) {
-                                Image(systemName: OffloadSession.isCameraCard(v) ? "sdcard.fill" : "externaldrive")
-                                    .foregroundStyle(Theme.accent)
-                                    .frame(width: 22)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(name(v)).font(.system(size: 14, weight: .medium))
-                                    Text(detail(v)).font(.system(size: 12)).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("Copy…") { model.openOffload(v, activate: false) }
-                                    .buttonStyle(.glassProminent).tint(Theme.accent)
-                            }
-                            .padding(Theme.Space.m)
-                            .background(Theme.fill, in: .rect(cornerRadius: 10))
-                        }
-                        Button("Choose a card or folder…") {
-                            if let url = OffloadView.pickFolder("Choose the card or folder to copy") { model.openOffload(url, activate: false) }
-                        }
-                        .buttonStyle(.glass)
-                    }
-                }
-
-                verifyCard
-
-                CopyHistoryCard()
-
-                Card {
-                    VStack(alignment: .leading, spacing: Theme.Space.l) {
-                        Text("How Beemr makes sure nothing is missed").font(.system(size: 13)).foregroundStyle(.secondary)
-                        safeguard("list.bullet.rectangle", "A list before it starts",
-                                  "Every file you picked goes on a list first. At the end, each one is marked verified or failed, and the numbers must add up.")
-                        safeguard("checkmark.seal", "Checked, not just copied",
-                                  "Each file is read back from the SSD and its checksum compared with the card. Only a match counts.")
-                        safeguard("exclamationmark.octagon", "Failures are loud",
-                                  "A red banner, a sound and a notification. Retry copies only the failed files.")
-                        safeguard("doc.text", "A log for every copy",
-                                  "In Copy history below: every file, its checksum and where it went, kept 15 days.")
-                        safeguard("number", "A hash list you can check later",
-                                  "Each copy gets a Media Hash List (.mhl). Verify a copy re-checks every file against it, weeks later, without the card.")
-                        safeguard("lock.shield", "The card is never touched",
-                                  "Nothing on the card is changed or deleted, and nothing on the SSD is overwritten.")
-                    }
-                }
-            }
-            .padding(Theme.Space.xxl)
-            .frame(maxWidth: 1040, alignment: .leading)
-            .frame(maxWidth: .infinity)
-        }
-        .onAppear(perform: refresh)
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in refresh() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in refresh() }
-    }
-
-    /// Re-check an earlier copy against its hash list, without the card.
-    private var verifyCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Verify a copy").font(.system(size: 14, weight: .medium))
-                        Text("Check an earlier card copy is still perfect, for example before you format or archive.")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if verify.isRunning {
-                        Button("Stop") { verify.stop() }.buttonStyle(.glass)
-                    } else {
-                        Button("Choose folder…") {
-                            if let url = OffloadView.pickFolder("Choose the folder a card was copied into") { verify.start(url) }
-                        }
-                        .buttonStyle(.glass)
-                    }
-                }
-                switch verify.phase {
-                case .idle:
-                    EmptyView()
-                case .running:
-                    ProgressView(value: verify.bytesTotal > 0 ? Double(verify.bytesDone) / Double(verify.bytesTotal) : 0)
-                    Text("Checked \(verify.checked.formatted()) of \(verify.total.formatted()) files")
-                        .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
-                case .failed(let why):
-                    Text(why).font(.callout).foregroundStyle(Theme.negative)
-                case .done:
-                    Label(verify.problems.isEmpty
-                          ? "All \(verify.total.formatted()) files match their checksums."
-                          : "\(verify.problems.count.formatted()) of \(verify.total.formatted()) files have problems.",
-                          systemImage: verify.problems.isEmpty ? "checkmark.seal.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(verify.problems.isEmpty ? Theme.positive : Theme.negative)
-                        .font(.system(size: 13, weight: .medium))
-                    ForEach(verify.problems.prefix(8)) { p in
-                        Text("\(p.why): \(p.path)").font(.system(size: 12)).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    if let url = verify.logURL {
-                        QuietButton("View log", symbol: "doc.text") { viewingLog = LogFile(url: url) }
-                    }
-                }
-            }
-        }
-    }
-
-    private func safeguard(_ symbol: String, _ title: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: Theme.Space.m) {
-            Image(systemName: symbol)
-                .foregroundStyle(Theme.accent)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .medium))
-                Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func refresh() {
-        let keys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsEjectableKey, .volumeLocalizedNameKey]
-        let all = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
-        volumes = all.filter { v in
-            guard v.path.hasPrefix("/Volumes/") else { return false }
-            let r = try? v.resourceValues(forKeys: Set(keys))
-            return OffloadSession.isCameraCard(v) || r?.volumeIsRemovable == true
-        }
-        .sorted { OffloadSession.isCameraCard($0) && !OffloadSession.isCameraCard($1) }
-    }
-
-    private func name(_ v: URL) -> String {
-        (try? v.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? v.lastPathComponent
-    }
-
-    private func detail(_ v: URL) -> String {
-        let r = try? v.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-        let used = Int64((r?.volumeTotalCapacity ?? 0) - (r?.volumeAvailableCapacity ?? 0))
-        return (OffloadSession.isCameraCard(v) ? "Camera card" : "Removable drive") + " · \(Fmt.bytes(used)) used"
     }
 }

@@ -31,6 +31,13 @@ final class OffloadSettings {
         mediaOnly = UserDefaults.standard.object(forKey: "offload.mediaOnly") as? Bool ?? true
     }
 
+    /// Follows a drive that macOS mounted under a numbered name ("T9 1").
+    func followMovedDrives() {
+        if let v = videosFolder, let r = DiskSpace.relocated(v) { videosFolder = r }
+        if let p = photosFolder, let r = DiskSpace.relocated(p) { photosFolder = r }
+        if let b = backupFolder, let r = DiskSpace.relocated(b) { backupFolder = r }
+    }
+
     private static func load(_ key: String) -> URL? {
         guard let path = UserDefaults.standard.string(forKey: key) else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
@@ -106,6 +113,9 @@ final class OffloadSession: Identifiable {
     private(set) var skippedEarlier = 0
     /// Relative paths the user unticked.
     var excluded: Set<String> = []
+    /// Step 3 on the card screen: the settings were looked at and confirmed
+    /// for this card. Asked again for every card, and after any change.
+    var settingsConfirmed = false
 
     /// The manifest: fixed when a copy starts.
     private(set) var entries: [Entry] = []
@@ -212,6 +222,7 @@ final class OffloadSession: Identifiable {
 
     func scan() {
         phase = .scanning
+        OffloadSettings.shared.followMovedDrives()
         let card = card
         var options = ScanOptions()
         // One switch on cards: media only also leaves out proxies, and lists them.
@@ -267,6 +278,8 @@ final class OffloadSession: Identifiable {
 
     struct SpaceNeed: Identifiable {
         let drive: String
+        /// The drive's mount path, to match a destination folder to its line.
+        var volume = ""
         let need: Int64
         let free: Int64?
         var id: String { drive }
@@ -288,9 +301,15 @@ final class OffloadSession: Identifiable {
         return need.map { vol, pair in
             let (folder, bytes) = pair
             let name = DiskSpace.volumeName(of: folder) ?? URL(fileURLWithPath: vol).lastPathComponent
-            return SpaceNeed(drive: name, need: bytes, free: DiskSpace.free(at: folder))
+            return SpaceNeed(drive: name, volume: vol, need: bytes, free: DiskSpace.free(at: folder))
         }
         .sorted { $0.drive < $1.drive }
+    }
+
+    /// The space line for the drive this folder is on.
+    func spaceNeed(for folder: URL) -> SpaceNeed? {
+        let vol = DiskSpace.volume(of: folder)?.path ?? folder.path
+        return spaceNeeds.first { $0.volume == vol }
     }
 
     /// True when this card file is already in `base` with the same size, at
@@ -1054,6 +1073,63 @@ final class CardHistory {
         let known = Set(past.flatMap(\.keys)).union(perFile.keys)
         let covered = files.filter { known.contains(Self.key($0)) }.count
         return covered == 0 ? nil : Match(date: latest, covered: covered, total: files.count)
+    }
+
+    /// A card's verified files whose copies are inside `folder`.
+    struct CardCopies: Identifiable {
+        let volume: String
+        let cardName: String
+        /// Path on the card, size, stored checksum, the copies inside the
+        /// folder, and those copies' paths relative to the folder.
+        let files: [(rel: String, size: Int64, md5: String, copies: [String], shown: [String])]
+        var id: String { volume }
+    }
+
+    /// Every card with verified files copied somewhere inside `folder`.
+    func copies(under folder: URL) -> [CardCopies] {
+        // /tmp and /private/tmp (and similar links) name the same folder.
+        let prefixes = Set([folder.path, folder.standardizedFileURL.path, folder.resolvingSymlinksInPath().path]
+            .map { $0.hasSuffix("/") ? $0 : $0 + "/" })
+        func inside(_ path: String) -> String? {
+            for p in prefixes where path.hasPrefix(p) { return String(path.dropFirst(p.count)) }
+            let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            for p in prefixes where real.hasPrefix(p) { return String(real.dropFirst(p.count)) }
+            return nil
+        }
+        return copied.compactMap { volume, files -> CardCopies? in
+            let found = files.compactMap { key, c -> (rel: String, size: Int64, md5: String, copies: [String], shown: [String])? in
+                let t = c.targets.compactMap { t in inside(t).map { (t, $0) } }
+                guard !t.isEmpty, let bar = key.lastIndex(of: "|") else { return nil }
+                return (String(key[..<bar]), Int64(key[key.index(after: bar)...]) ?? 0, c.md5, t.map(\.0), t.map(\.1))
+            }
+            guard !found.isEmpty else { return nil }
+            let name = records.last { $0.volume == volume }?.cardName ?? Self.fallbackName(volume)
+            return CardCopies(volume: volume, cardName: name,
+                              files: found.sorted { $0.rel.localizedStandardCompare($1.rel) == .orderedAscending })
+        }
+        .sorted { $0.cardName < $1.cardName }
+    }
+
+    private nonisolated static func fallbackName(_ volume: String) -> String {
+        if volume.hasPrefix("name:") { return String(volume.dropFirst(5).split(separator: ":").first ?? "the card") }
+        if let r = volume.range(of: ":/") { return URL(fileURLWithPath: String(volume[volume.index(after: r.lowerBound)...])).lastPathComponent }
+        return "the card"
+    }
+
+    /// Where a card (or a copied folder of one) is mounted right now, if it is.
+    nonisolated static func mounted(_ volume: String) -> URL? {
+        let keys: [URLResourceKey] = [.volumeLocalizedNameKey]
+        for v in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? [] {
+            let name = (try? v.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? v.lastPathComponent
+            let id = OffloadSession.volumeID(of: v, name: name)
+            if id == volume { return v }
+            // A folder that was copied as a "card": the ID carries its path.
+            if volume.hasPrefix(id + ":") {
+                let path = String(volume.dropFirst(id.count + 1))
+                if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+            }
+        }
+        return nil
     }
 
     func add(volume: String, cardName: String, keys: [String]) {

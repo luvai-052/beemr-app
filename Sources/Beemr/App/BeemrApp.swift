@@ -119,6 +119,11 @@ final class AppModel {
     private(set) var downloads: [DownloadSession] = []
     /// Camera cards plugged in this session, newest last.
     private(set) var offloads: [OffloadSession] = []
+    /// The Cards screen: false copies a card (the default), true verifies a copy.
+    var cardsVerify = false
+    /// The copied folder picked in Verify a copy, and its verify run.
+    var verifyFolder: URL?
+    let verifier = HashListVerify()
     /// What's typed or pasted in the Drive link field.
     var downloadLinkText = ""
     var downloadDestination: URL? {

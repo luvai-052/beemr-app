@@ -50,11 +50,8 @@ struct CopyHistoryCard: View {
         Card {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Copy history").font(.system(size: 14, weight: .medium))
-                        Text("Every card copy and verify from the last \(CopyLog.keepDays) days, with each file and its checksum.")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
+                    Text("Every card copy and verify from the last \(CopyLog.keepDays) days. Click one to see each file, its checksum and where it went.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                     Spacer()
                     QuietButton("Refresh", symbol: "arrow.clockwise") { reload() }
                 }
