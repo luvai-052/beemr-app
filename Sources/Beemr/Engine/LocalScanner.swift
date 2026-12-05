@@ -24,6 +24,13 @@ struct ScanOptions: Sendable {
     /// to clips: GoPro/DJI .LRV and .THM, Sony XML sidecars and SUB proxies,
     /// Canon XML sidecars and proxy folders. Editors rarely need them.
     var skipCameraProxies = false
+    /// Keep only camera media and its metadata, leaving out the card's
+    /// database files. See CameraMedia. Left-out files are returned, not hidden.
+    var cameraMediaOnly = false
+    /// Look inside folders macOS shows as a single file. Cards need this:
+    /// Finder treats Sony PRIVATE/AVCHD (and RED .RDM with some apps
+    /// installed) as one item, and skipping it would miss the footage.
+    var openPackages = false
 
     static let systemNames: Set<String> = [".ds_store", "thumbs.db", "desktop.ini", ".localized", "icon\r"]
     static let proxyExtensions: Set<String> = ["lrv", "thm"]
@@ -55,6 +62,8 @@ enum LocalScanner {
     struct Result: Sendable {
         let files: [LocalFile]
         let skipped: Int
+        /// Files left out by `cameraMediaOnly`, so they can be shown and logged.
+        var leftOut: [LocalFile] = []
         var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
     }
 
@@ -70,7 +79,7 @@ enum LocalScanner {
         for case let url as URL in walker {
             let values = try url.resourceValues(forKeys: Set(keys))
             // Treat packages like .fcpbundle or .photoslibrary as opaque: skip with a count.
-            if values.isPackage == true { walker.skipDescendants(); skipped += 1; continue }
+            if values.isPackage == true, !options.openPackages { walker.skipDescendants(); skipped += 1; continue }
             if values.isDirectory == true {
                 if options.skipCameraProxies, ScanOptions.isProxyFolder(url) {
                     walker.skipDescendants()
@@ -114,6 +123,10 @@ enum LocalScanner {
             skipped += before - files.count
         }
         files.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        if options.cameraMediaOnly {
+            let (keep, leftOut) = CameraMedia.split(files)
+            return Result(files: keep, skipped: skipped, leftOut: leftOut)
+        }
         return Result(files: files, skipped: skipped)
     }
 }

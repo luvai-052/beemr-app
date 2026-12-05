@@ -258,9 +258,7 @@ final class DownloadSession {
     }
 
     nonisolated private static func freeSpace(at url: URL) -> Int64? {
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        if let v = values?.volumeAvailableCapacityForImportantUsage, v > 0 { return v }
-        return values?.volumeAvailableCapacity.map(Int64.init)
+        DiskSpace.free(at: url)
     }
 
     /// Applies the kind filters and skip rules to every file.

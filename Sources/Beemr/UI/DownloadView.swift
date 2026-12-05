@@ -214,8 +214,7 @@ struct DownloadSetupView: View {
     }
 
     private func freeSpace(_ url: URL) -> String? {
-        let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return v?.volumeAvailableCapacityForImportantUsage.map { "\(Fmt.bytes($0)) free on this drive" }
+        DiskSpace.free(at: url).map { "\(Fmt.bytes($0)) free on this drive" }
     }
 
     private func pasteFromClipboard(force: Bool) {

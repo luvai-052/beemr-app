@@ -15,7 +15,7 @@ struct TokenSet: Codable, Sendable {
 }
 
 enum AuthError: LocalizedError {
-    case notConfigured, notSignedIn, denied(String), badResponse(String)
+    case notConfigured, notSignedIn, denied(String), badResponse(String), noDriveAccess
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +23,7 @@ enum AuthError: LocalizedError {
         case .notSignedIn: "You're signed out. Sign in with Google to continue."
         case .denied(let why): "Google sign-in didn't finish (\(why))."
         case .badResponse(let why): "Google returned an unexpected answer: \(why)"
+        case .noDriveAccess: "Beemr can't see your Google Drive yet. Sign in again and, on Google's screen, tick the box that lets Beemr see and edit your Drive files."
         }
     }
 }
@@ -123,6 +124,12 @@ enum GoogleOAuth {
         guard let access = json["access_token"] as? String,
               let refresh = json["refresh_token"] as? String else {
             throw AuthError.badResponse("missing tokens")
+        }
+        // Google lets people untick Drive access on the consent screen. Without
+        // it every Drive call fails, so stop here with a clear message.
+        if let granted = json["scope"] as? String, !granted.split(separator: " ").contains("https://www.googleapis.com/auth/drive") {
+            await revoke(refresh)
+            throw AuthError.noDriveAccess
         }
         let expiresIn = json["expires_in"] as? Double ?? 3600
         let tokens = TokenSet(accessToken: access, refreshToken: refresh, expiry: Date().addingTimeInterval(expiresIn))

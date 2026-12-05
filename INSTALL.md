@@ -73,6 +73,7 @@ The same Download screen takes Dropbox links (`dropbox.com/scl/fo/…` for a fol
 
 1. Plug in the card, or click **Copy a card** in the sidebar. Beemr opens the copy screen.
 2. Choose **Whole card**, or **By folder** / **By day** to tick just the folders, days or clips you need.
+   **Camera media only** is on by default: Beemr copies every video, photo and audio file wherever it is on the card (Sony CLIP and DCIM, AVCHD, Canon, RED .RDM folders and the rest), plus any file over 50 MB it doesn't recognise. It leaves out the card's database files, thumbnails and clip XMLs, and lists every one of them (click **card database and XML files left out**). Turn it off to copy the whole card.
 3. The first time, choose where **videos** and **photos** go. Beemr remembers them. Turn on **Also copy to a backup drive** for a second copy.
 4. Click **Copy**. Each card gets its own dated folder with the card's folders kept as they are.
 5. Wait for the green **Safe to format** banner, then click **Eject card**. It only appears when the whole card is copied and every file verified (on the backup drive too, if that's on). A partial copy says **Selected files safe** instead: don't format that card.
@@ -85,6 +86,16 @@ How it makes sure nothing is missed:
 - If anything fails you get a red banner, a sound and a notification. **Retry failed files** copies only those. Don't format the card until it's green.
 - Nothing on the card is ever changed or deleted, and a different file already on the SSD is never overwritten (the card's copy is saved beside it).
 - A report (`Beemr copy report ….txt`) listing every file, its checksum and where it went is saved in the dated folder.
+
+A copy of part of a card ends with **Copy successful**: every selected file is verified, but don't format the card until the whole card is copied.
+
+Copying is pipelined (the card is read while the last chunk is written to every drive at once), and each copy is read back from the drive itself, not from memory. A file that fails is retried once automatically before Beemr warns you.
+
+Stopped, crashed or pulled the card? Plug it back in and press **Copy**: files already verified are skipped, so it picks up where it left off. The same goes for a card you copied yesterday.
+
+Each copy also gets a **Media Hash List** (`Beemr_<date>.mhl`) in its dated folder, the standard format OffShoot, ShotPut and Silverstack read. To re-check a copy later without the card, go to **Copy a card › Verify a copy** and pick the dated folder. Every file is read and compared with its checksum.
+
+Every copy writes a plain text log (plan, each file with its checksum, the result and the eject) to `~/Library/Logs/Beemr/Card copies`. Logs are kept 15 days. Open them with **Open log** after a copy, or **Settings › Cards › Open copy logs**.
 
 No card reader prompt? Use **File › Copy a Card to SSD…** (⇧⌘O), or turn it back on in **Settings › Cards**.
 

@@ -431,7 +431,7 @@ private struct OffloadRow: View {
         case .stopped: "Stopped · \(session.pendingCount + session.failedEntries.count) not copied"
         case .finished where !session.allVerified: "\(session.failedEntries.count) NOT copied"
         case .finished: session.safeToFormat ? "Safe to format" + (session.ejected || session.removed ? " · ejected" : "")
-                                             : "Selected files safe · rest not copied"
+                                             : "Copy successful · rest not copied"
         case .failed: "Couldn't read card"
         }
     }

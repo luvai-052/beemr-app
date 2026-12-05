@@ -79,7 +79,8 @@ enum ProviderError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .http(let code, let msg): "The server said \(code): \(msg)"
+        case .http(let code, let msg):
+            ProviderError.isMissingScope(code, msg) ? AuthError.noDriveAccess.localizedDescription : "The server said \(code): \(msg)"
         case .quotaExceeded: "The destination storage is full."
         case .dailyLimitReached: "Google's 750 GB daily upload limit was reached. Uploads can resume in about 24 hours."
         case .notFound: "The destination folder no longer exists."
@@ -87,9 +88,20 @@ enum ProviderError: LocalizedError {
         }
     }
 
+    static func isMissingScope(_ code: Int, _ msg: String) -> Bool {
+        code == 403 && (msg.localizedCaseInsensitiveContains("insufficient authentication scopes")
+                        || msg.localizedCaseInsensitiveContains("insufficientPermissions") && msg.localizedCaseInsensitiveContains("scope"))
+    }
+
+    var needsSignInAgain: Bool {
+        if case .http(let c, let m) = self { return Self.isMissingScope(c, m) }
+        return false
+    }
+
     var isFatalForRun: Bool {
         switch self {
         case .quotaExceeded, .dailyLimitReached: true
+        case .http(let c, let m): Self.isMissingScope(c, m)
         default: false
         }
     }

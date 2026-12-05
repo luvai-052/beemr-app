@@ -21,7 +21,12 @@ private struct CardSettingsView: View {
         Form {
             Section {
                 Toggle("Offer to copy when a camera card is plugged in", isOn: $s.offerOnInsert)
+                Toggle("Camera media only (leave out card database files)", isOn: $s.mediaOnly)
                 Toggle("Leave out camera proxy files", isOn: $s.skipProxies)
+                Button("Open copy logs") { CopyLog.openFolder() }
+            } footer: {
+                Text("Every card copy writes a plain text log, kept for \(CopyLog.keepDays) days.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Section("Copy to") {
                 folderRow("Videos", s.videosFolder) { s.videosFolder = $0 }

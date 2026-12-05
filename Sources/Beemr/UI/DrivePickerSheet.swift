@@ -6,6 +6,7 @@ struct DrivePickerSheet: View {
     let initial: Destination?
     let onPick: (Destination) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     @ViewState private var roots: [RemoteRoot] = []
     @ViewState private var root: RemoteRoot?
@@ -39,7 +40,18 @@ struct DrivePickerSheet: View {
                     if loading {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let error {
-                        Text(error).foregroundStyle(Theme.negative).padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        VStack(spacing: Theme.Space.m) {
+                            Text(error).foregroundStyle(Theme.negative).multilineTextAlignment(.center)
+                            if error == AuthError.noDriveAccess.localizedDescription {
+                                Button("Sign in again") {
+                                    model.auth.signOut()
+                                    model.auth.signIn()
+                                    dismiss()
+                                }
+                                .buttonStyle(.glassProminent).tint(Theme.accent)
+                            }
+                        }
+                        .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if folders.isEmpty {
                         Text("No folders here").foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {

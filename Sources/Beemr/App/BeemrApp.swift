@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Built as a plain executable, so make sure it behaves like a regular app.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        DispatchQueue.global(qos: .utility).async { CopyLog.purgeOld() }
     }
 
     /// Closing the window keeps uploads going; the menu bar item and Dock icon bring it back.
