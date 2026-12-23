@@ -6,7 +6,7 @@ Beemr uploads a whole folder of photos and footage to Google Drive many files at
 
 - A Mac with **Apple Silicon** (M1 or newer) running **macOS 26 Tahoe** or newer. Check in the Apple menu > About This Mac.
 - Your Google account (personal Gmail or a work Google Workspace account both work).
-- The **Beemr.zip** link Luvai sent you.
+- The **Beemr.zip** link Luvai sent you. Don't have one? Email [contact@luvai.dev](mailto:contact@luvai.dev?subject=Beemr), or build Beemr yourself with your own Google sign-in: see [SETUP.md](SETUP.md).
 
 ## 1. Download and move Beemr to Applications
 
